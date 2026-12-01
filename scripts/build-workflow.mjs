@@ -31,6 +31,24 @@ const workflow = { name: "ERPilot - Odoo 판매 기반 발주 추천", nodes, ac
   settings: { executionOrder: "v1" },
   connections: Object.fromEntries(nodes.slice(0, -1).map((node, index) =>
     [node.name, { main: [[{ node: nodes[index + 1].name, type: "main", index: 0 }]] }])) };
+const discordNodes = [
+  { id: "summary", name: "승인 요청 요약", type: "n8n-nodes-base.code", typeVersion: 2,
+    position: [780, 0], parameters: { jsCode: `
+const rows = $input.all().map(item => item.json).filter(row => row.recommendation.status === "RECOMMENDED");
+if (!rows.length) return [];
+const total = rows.reduce((sum, row) => sum + row.recommendation.cost, 0);
+const lines = rows.map(row => "- " + row.name + " · " + row.recommendation.quantity + "개 · ₩" + row.recommendation.cost.toLocaleString("ko-KR"));
+return [{ json: { content: ["**ERPilot 발주 추천 · 담당자 승인 대기**", ...lines,
+  "합계 ₩" + total.toLocaleString("ko-KR"), "승인 후 Odoo 발주 초안을 생성합니다."].join("\\n") } }];` } },
+  { id: "notify", name: "Discord 승인 요청 알림", type: "n8n-nodes-base.discord", typeVersion: 2,
+    position: [1040, 0], parameters: { authentication: "webhook", resource: "webhook",
+      operation: "sendLegacy", content: "={{ $json.content }}", options: { wait: true } } },
+];
+const notificationNodes = [...nodes, ...discordNodes];
+const notificationWorkflow = { ...workflow, name: "ERPilot - POS 추천 및 Discord 알림",
+  nodes: notificationNodes, connections: Object.fromEntries(notificationNodes.slice(0, -1).map((node, index) =>
+    [node.name, { main: [[{ node: notificationNodes[index + 1].name, type: "main", index: 0 }]] }])) };
+writeFileSync(new URL("../workflows/odoo-discord-recommendation.json", import.meta.url), JSON.stringify(notificationWorkflow, null, 2) + "\n");
 writeFileSync(new URL("../workflows/odoo-recommendation.json", import.meta.url), JSON.stringify(workflow, null, 2) + "\n");
 
 const approvalNodes = [
