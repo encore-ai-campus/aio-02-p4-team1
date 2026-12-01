@@ -49,7 +49,10 @@ sessions = env["pos.session"]
 history = sessions.search([("config_id", "=", register.id), ("state", "=", "closed")], limit=1)
 if not history:
     history = sessions.create({"config_id": register.id, "user_id": owner.id, "state": "closed",
-                               "start_at": min(row["soldOn"] for row in data["sales"]) + " 00:00:00"})
+                               "start_at": min(row["soldOn"] for row in data["sales"]) + " 00:00:00",
+                               "stop_at": max(row["soldOn"] for row in data["sales"]) + " 14:59:59"})
+elif not history.stop_at:
+    history.stop_at = max(row["soldOn"] for row in data["sales"]) + " 14:59:59"
 daily = defaultdict(list)
 for item in data["sales"]:
     if item["status"] == "DONE" and item["quantity"] > 0:
