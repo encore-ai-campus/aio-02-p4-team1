@@ -1,0 +1,88 @@
+{
+  "name": "ERPilot - 담당자 승인 후 Odoo 발주 초안",
+  "nodes": [
+    {
+      "id": "start",
+      "name": "수동 실행",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "decision",
+      "name": "담당자 승인 입력",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// 추천 결과의 approvalToken과 quantity를 복사한 뒤 APPROVE를 입력하세요.\nconst decision = \"\";\nconst approvalToken = \"\";\nconst quantity = 0;\nif (decision !== \"APPROVE\" || !approvalToken || !Number.isSafeInteger(quantity) || quantity <= 0) {\n  throw new Error(\"담당자 승인, 추천 토큰 및 수량이 필요합니다.\");\n}\nreturn [{ json: { decision, approvalToken, quantity } }];"
+      }
+    },
+    {
+      "id": "draft",
+      "name": "Odoo 발주 초안 생성",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "url": "http://erp-ai-odoo-web-1:8069/erpilot/approved-draft",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "convenience_demo"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      }
+    }
+  ],
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "connections": {
+    "수동 실행": {
+      "main": [
+        [
+          {
+            "node": "담당자 승인 입력",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "담당자 승인 입력": {
+      "main": [
+        [
+          {
+            "node": "Odoo 발주 초안 생성",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

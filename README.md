@@ -24,3 +24,10 @@ node src/demo.mjs 2026-12-01 --raw
 Odoo 20 데모 DB에 애드온을 설치하고 모의 판매 원본 JSON을 Odoo 컨테이너의 /tmp/erpilot-sales.json으로 복사한 뒤, Odoo shell에 scripts/seed_odoo.py를 전달합니다. 시드는 데모 점주 계정의 기본 회사별 스냅샷을 교체합니다.
 
 node scripts/build-workflow.mjs로 가져오기 JSON을 다시 만들 수 있습니다. Odoo 웹과 n8n을 전용 Docker 네트워크에 연결하고, HTTP 노드에 erpilot_sales 범위의 Odoo Bearer 키를 Header Auth 자격 증명으로 선택합니다. 다른 환경에서는 HTTP 노드 URL과 X-Odoo-Database를 조정합니다. 상품과 재고는 모의 값입니다.
+
+### 실재고 추천과 담당자 승인
+
+- 추천 워크플로는 모의 판매 이력과 Odoo의 판매 가능 재고, 필요 기간 내 확정 발주 미입고 수량, 공급업체 단가를 결합합니다. 상품은 한글 이름이 유일하게 일치하는 경우에만 연결합니다. 매핑이나 단가가 불명확한 품목은 검토 대상으로 반환합니다.
+- 발주 추천 수량이 양수일 때 추천 결과의 approvalToken과 recommendation.quantity를 승인 워크플로의 담당자 승인 입력 노드에 넣고 decision을 APPROVE로 설정한 후 수동 실행합니다. 승인 워크플로는 발주 권한이 있는 담당자만 편집·실행할 수 있는 n8n 프로젝트에 배치합니다. 이 흐름은 한 번에 한 상품을 승인합니다.
+- 승인 워크플로는 별도의 erpilot_approval 범위 키를 사용합니다. Odoo는 서명과 만료 시간, 최신 재고·단가·판매 이력 및 추천 수량을 검증하고, 상품별 동시 요청을 직렬화합니다. 같은 승인 토큰을 재실행하면 기존 주문 ID를 반환합니다.
+- 승인 입력은 실행 후 비워 두고 토큰은 공유하지 않습니다. n8n Form과 일괄 승인, 상품별 명시적 SKU 매핑은 후속 범위입니다.

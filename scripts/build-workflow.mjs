@@ -7,7 +7,7 @@ const nodes = [
   { id: "start", name: "수동 실행", type: "n8n-nodes-base.manualTrigger", typeVersion: 1, position: [0, 0], parameters: {} },
   { id: "read", name: "Odoo 판매 이력 조회", type: "n8n-nodes-base.httpRequest", typeVersion: 4.2,
     position: [260, 0], parameters: {
-      url: "http://erp-ai-odoo-web-1:8069/erpilot/sales-snapshot",
+      url: "http://erp-ai-odoo-web-1:8069/erpilot/live-inventory",
       authentication: "genericCredentialType", genericAuthType: "httpHeaderAuth",
       sendHeaders: true, headerParameters: { parameters: [{ name: "X-Odoo-Database", value: "convenience_demo" }] },
       options: { timeout: 10000 },
@@ -15,7 +15,14 @@ const nodes = [
   { id: "calculate", name: "월별 집계와 발주 추천", type: "n8n-nodes-base.code", typeVersion: 2,
     position: [520, 0], parameters: {
       jsCode: rules + "\nfunction summarizeMockSales" + aggregation +
-        "\nconst snapshot = $input.first().json;\nreturn summarizeMockSales(snapshot).map(row => ({json: row}));",
+        `\nconst snapshot = $input.first().json;
+const products = new Map(snapshot.products.map(item => [item.id, item]));
+return summarizeMockSales(snapshot).map(row => {
+  const { available, confirmedIncoming, odooProductId, approvalToken, reviewReason } = products.get(row.id);
+  const recommendation = reviewReason ? { status: "REVIEW_REQUIRED", reason: reviewReason } : row.recommendation;
+  return { json: { ...row, recommendation, available, confirmedIncoming, odooProductId,
+    ...(recommendation.status === "RECOMMENDED" ? { approvalToken } : {}) } };
+});`,
     } },
 ];
 const workflow = { name: "ERPilot - Odoo 판매 기반 발주 추천", nodes, active: false,
@@ -23,3 +30,25 @@ const workflow = { name: "ERPilot - Odoo 판매 기반 발주 추천", nodes, ac
   connections: Object.fromEntries(nodes.slice(0, -1).map((node, index) =>
     [node.name, { main: [[{ node: nodes[index + 1].name, type: "main", index: 0 }]] }])) };
 writeFileSync(new URL("../workflows/odoo-recommendation.json", import.meta.url), JSON.stringify(workflow, null, 2) + "\n");
+
+const approvalNodes = [
+  nodes[0],
+  { id: "decision", name: "담당자 승인 입력", type: "n8n-nodes-base.code", typeVersion: 2,
+    position: [260, 0], parameters: { jsCode: `// 추천 결과의 approvalToken과 quantity를 복사한 뒤 APPROVE를 입력하세요.
+const decision = "";
+const approvalToken = "";
+const quantity = 0;
+if (decision !== "APPROVE" || !approvalToken || !Number.isSafeInteger(quantity) || quantity <= 0) {
+  throw new Error("담당자 승인, 추천 토큰 및 수량이 필요합니다.");
+}
+return [{ json: { decision, approvalToken, quantity } }];` } },
+  { ...nodes[1], id: "draft", name: "Odoo 발주 초안 생성", position: [520, 0], parameters: {
+    ...nodes[1].parameters, method: "POST",
+    url: "http://erp-ai-odoo-web-1:8069/erpilot/approved-draft",
+    sendBody: true, specifyBody: "json", jsonBody: "={{ JSON.stringify($json) }}",
+  } },
+];
+const approvalWorkflow = { ...workflow, name: "ERPilot - 담당자 승인 후 Odoo 발주 초안",
+  nodes: approvalNodes, connections: Object.fromEntries(approvalNodes.slice(0, -1).map((node, index) =>
+    [node.name, { main: [[{ node: approvalNodes[index + 1].name, type: "main", index: 0 }]] }])) };
+writeFileSync(new URL("../workflows/odoo-approval.json", import.meta.url), JSON.stringify(approvalWorkflow, null, 2) + "\n");
