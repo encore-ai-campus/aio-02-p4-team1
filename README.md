@@ -8,6 +8,28 @@ Odoo와 n8n으로 가상 편의점의 판매·재고·발주 업무를 자동화
 - [Odoo 운영 대시보드 애드온](addons/store_overview)
 - [발주 추천 계산 모듈](src/recommendation.mjs)
 
+## 팀원용 Odoo 데이터 복원
+
+팀에서 별도로 공유하는 `erpilot-convenience-demo-2026-12-01.zip`을 내려받아 이 저장소의 루트에 둡니다. Odoo 데이터베이스와 첨부 파일이 한 ZIP에 들어 있습니다. 풀지 않고 그대로 사용합니다. 이미 실행 중인 Odoo와 분리된 로컬 환경을 Docker Compose로 띄웁니다.
+
+```powershell
+git clone https://github.com/munchkin112/ERPilot.git
+cd ERPilot
+# 이 파일이 아직 없을 때만 .env를 생성합니다.
+if (!(Test-Path .env)) {
+  "ODOO_DB_PASSWORD=$([guid]::NewGuid().ToString('N'))" | Set-Content -Encoding utf8 .env
+}
+docker compose -p erpilot-team -f compose.restore.yaml up -d
+docker compose -p erpilot-team -f compose.restore.yaml cp erpilot-convenience-demo-2026-12-01.zip web:/tmp/erpilot.zip
+docker compose -p erpilot-team -f compose.restore.yaml exec -T web sh -c 'odoo db --db_host="$HOST" --db_user="$USER" --db_password="$PASSWORD" load --neutralize erpilot_demo /tmp/erpilot.zip'
+```
+
+복원 명령은 새 DB `erpilot_demo`를 생성합니다. 이미 같은 이름의 DB가 있으면 명령에서 다른 이름을 지정하세요. `--neutralize`는 복원본의 자동 실행과 외부 연동을 데모 환경에 맞게 비활성화하기 위한 옵션입니다.
+
+[복원된 Odoo에 로그인](http://localhost:8070/web/login?db=erpilot_demo)합니다. 로그인 정보는 팀 내부에서 별도로 받습니다. **재고 → 제품**, **구매 → 발주서**, **판매시점(POS) → 주문**에서 데이터를 확인할 수 있습니다. 대시보드는 로그인 후 [매장 운영 현황](http://localhost:8070/store/overview)에서 엽니다. 8070 포트가 사용 중이면 `.env`의 `ERPILOT_ODOO_PORT`에 다른 포트를 지정하고 주소도 바꿉니다.
+
+ZIP에는 Odoo 계정 정보와 내부 설정이 포함되므로 팀 전용 저장소나 공유 폴더를 사용하세요. n8n 워크플로와 자격 증명은 Odoo DB 밖에 있으므로 별도로 가져오고 설정합니다. n8n을 연결할 때는 DB 헤더를 `erpilot_demo`로 맞춥니다.
+
 입고 점검 데모는 n8n에서 JSON으로 가져올 수 있습니다. 데모는 요청 본문을 계산합니다. 연동 자격 증명은 각자 실행 환경에서 설정합니다.
 
 ## 모의 판매 데이터로 발주 추천 실행
