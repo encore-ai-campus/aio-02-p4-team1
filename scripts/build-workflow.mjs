@@ -54,14 +54,14 @@ writeFileSync(new URL("../workflows/odoo-recommendation.json", import.meta.url),
 const approvalNodes = [
   nodes[0],
   { id: "decision", name: "담당자 승인 입력", type: "n8n-nodes-base.code", typeVersion: 2,
-    position: [260, 0], parameters: { jsCode: `// 추천 결과의 approvalToken과 quantity를 복사한 뒤 APPROVE를 입력하세요.
+    position: [260, 0], parameters: { jsCode: `// 승인할 행의 approvalToken과 quantity를 배열에 넣고 APPROVE를 입력하세요.
 const decision = "";
-const approvalToken = "";
-const quantity = 0;
-if (decision !== "APPROVE" || !approvalToken || !Number.isSafeInteger(quantity) || quantity <= 0) {
+const approvedRows = [];
+if (decision !== "APPROVE" || !approvedRows.length || approvedRows.some(({ approvalToken, quantity }) =>
+  !approvalToken || !Number.isSafeInteger(quantity) || quantity <= 0)) {
   throw new Error("담당자 승인, 추천 토큰 및 수량이 필요합니다.");
 }
-return [{ json: { decision, approvalToken, quantity } }];` } },
+return approvedRows.map(({ approvalToken, quantity }) => ({ json: { decision, approvalToken, quantity } }));` } },
   { ...nodes[1], id: "draft", name: "Odoo 발주 초안 생성", position: [520, 0], parameters: {
     ...nodes[1].parameters, method: "POST",
     url: "http://erp-ai-odoo-web-1:8069/erpilot/approved-draft",

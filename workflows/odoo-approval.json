@@ -22,7 +22,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// 추천 결과의 approvalToken과 quantity를 복사한 뒤 APPROVE를 입력하세요.\nconst decision = \"\";\nconst approvalToken = \"\";\nconst quantity = 0;\nif (decision !== \"APPROVE\" || !approvalToken || !Number.isSafeInteger(quantity) || quantity <= 0) {\n  throw new Error(\"담당자 승인, 추천 토큰 및 수량이 필요합니다.\");\n}\nreturn [{ json: { decision, approvalToken, quantity } }];"
+        "jsCode": "// 승인할 행의 approvalToken과 quantity를 배열에 넣고 APPROVE를 입력하세요.\nconst decision = \"\";\nconst approvedRows = [];\nif (decision !== \"APPROVE\" || !approvedRows.length || approvedRows.some(({ approvalToken, quantity }) =>\n  !approvalToken || !Number.isSafeInteger(quantity) || quantity <= 0)) {\n  throw new Error(\"담당자 승인, 추천 토큰 및 수량이 필요합니다.\");\n}\nreturn approvedRows.map(({ approvalToken, quantity }) => ({ json: { decision, approvalToken, quantity } }));"
       }
     },
     {
