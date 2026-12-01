@@ -1,5 +1,5 @@
 {
-  "name": "ERPilot - 담당자 승인 후 Odoo 발주 초안",
+  "name": "편AI점 - 담당자 승인 후 Odoo 발주 초안",
   "nodes": [
     {
       "id": "start",

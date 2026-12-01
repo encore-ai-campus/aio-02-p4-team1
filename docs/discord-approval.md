@@ -2,7 +2,7 @@
 
 ## Discord 등록
 
-1. Discord Developer Portal에서 ERPilot 애플리케이션과 봇을 생성합니다.
+1. Discord Developer Portal에서 편AI점 애플리케이션과 봇을 생성합니다.
 2. 봇을 데모 서버에 설치하고 발주 알림 채널에서 채널 보기와 메시지 보내기 권한을 부여합니다.
 3. Discord 개발자 모드를 켜고 담당자 계정의 사용자 ID와 알림 채널 ID를 복사합니다.
 4. 봇 토큰은 로컬 비밀 설정의 `ERPILOT_DISCORD_BOT_TOKEN`에 저장합니다. 승인 담당자 ID와 채널 ID는 각각 `ERPILOT_DISCORD_APPROVER_ID`, `ERPILOT_DISCORD_CHANNEL_ID`로 설정합니다.

@@ -1,5 +1,5 @@
 {
-  "name": "ERPilot - POS 추천 및 Discord 알림",
+  "name": "편AI점 - POS 추천 및 Discord 알림",
   "nodes": [
     {
       "id": "start",
@@ -62,7 +62,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "\nconst rows = $input.all().map(item => item.json).filter(row => row.recommendation.status === \"RECOMMENDED\");\nif (!rows.length) return [];\nconst total = rows.reduce((sum, row) => sum + row.recommendation.cost, 0);\nconst lines = rows.map(row => \"- \" + row.name + \" · \" + row.recommendation.quantity + \"개 · ₩\" + row.recommendation.cost.toLocaleString(\"ko-KR\"));\nreturn [{ json: { content: [\"**ERPilot 발주 추천 · 담당자 승인 대기**\", ...lines,\n  \"합계 ₩\" + total.toLocaleString(\"ko-KR\"), \"승인 후 Odoo 발주 초안을 생성합니다.\"].join(\"\\n\") } }];"
+        "jsCode": "\nconst rows = $input.all().map(item => item.json).filter(row => row.recommendation.status === \"RECOMMENDED\");\nif (!rows.length) return [];\nconst total = rows.reduce((sum, row) => sum + row.recommendation.cost, 0);\nconst lines = rows.map(row => \"- \" + row.name + \" · \" + row.recommendation.quantity + \"개 · ₩\" + row.recommendation.cost.toLocaleString(\"ko-KR\"));\nreturn [{ json: { content: [\"**편AI점 발주 추천 · 담당자 승인 대기**\", ...lines,\n  \"합계 ₩\" + total.toLocaleString(\"ko-KR\"), \"승인 후 Odoo 발주 초안을 생성합니다.\"].join(\"\\n\") } }];"
       }
     },
     {

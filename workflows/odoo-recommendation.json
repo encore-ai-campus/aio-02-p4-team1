@@ -1,5 +1,5 @@
 {
-  "name": "ERPilot - Odoo 판매 기반 발주 추천",
+  "name": "편AI점 - Odoo 판매 기반 발주 추천",
   "nodes": [
     {
       "id": "start",

@@ -1,4 +1,6 @@
-# ERPilot
+# 편AI점
+
+[제품 요구사항](docs/PRD.md) · [기능 요구사항](docs/FRD.md)
 
 Odoo와 n8n으로 가상 편의점의 판매·재고·발주 업무를 자동화하는 팀 프로젝트입니다.
 
@@ -10,7 +12,7 @@ Odoo와 n8n으로 가상 편의점의 판매·재고·발주 업무를 자동화
 
 ## 팀원용 Odoo 데이터 복원
 
-[ERPilot 데이터 릴리스](https://github.com/munchkin112/ERPilot/releases/tag/odoo-data-2026-12-01)의 Assets에서 `erpilot-convenience-demo-2026-12-01.zip`을 내려받아 이 저장소의 루트에 둡니다. Odoo 데이터베이스와 첨부 파일이 한 ZIP에 들어 있습니다. 풀지 않고 그대로 사용합니다. 이미 실행 중인 Odoo와 분리된 로컬 환경을 Docker Compose로 띄웁니다.
+[편AI점 데이터 릴리스](https://github.com/munchkin112/ERPilot/releases/tag/odoo-data-2026-12-01)의 Assets에서 `erpilot-convenience-demo-2026-12-01.zip`을 내려받아 이 저장소의 루트에 둡니다. Odoo 데이터베이스와 첨부 파일이 한 ZIP에 들어 있습니다. 풀지 않고 그대로 사용합니다. 이미 실행 중인 Odoo와 분리된 로컬 환경을 Docker Compose로 띄웁니다.
 
 ```powershell
 git clone https://github.com/munchkin112/ERPilot.git
