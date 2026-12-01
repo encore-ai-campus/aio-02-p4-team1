@@ -19,8 +19,10 @@ const nodes = [
 const products = new Map(snapshot.products.map(item => [item.id, item]));
 return summarizeMockSales(snapshot).map(row => {
   const { available, confirmedIncoming, odooProductId, approvalToken, reviewReason } = products.get(row.id);
-  const recommendation = reviewReason ? { status: "REVIEW_REQUIRED", reason: reviewReason } : row.recommendation;
-  return { json: { ...row, recommendation, available, confirmedIncoming, odooProductId,
+  const missing = snapshot.months.slice(0, 2).some((month, index) => row.months[index]?.month !== month);
+  const reason = reviewReason || (missing ? "최근 2개월 POS 이력 확인 필요" : null);
+  const recommendation = reason ? { status: "REVIEW_REQUIRED", reason } : row.recommendation;
+  return { json: { ...row, recommendation, available, confirmedIncoming, odooProductId, salesSource: snapshot.salesSource,
     ...(recommendation.status === "RECOMMENDED" ? { approvalToken } : {}) } };
 });`,
     } },

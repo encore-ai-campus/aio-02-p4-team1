@@ -4,11 +4,46 @@ import hmac
 import json
 import math
 from calendar import monthrange
-from datetime import timedelta
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from odoo import fields, http
 from odoo.http import request
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, ServiceUnavailable
+
+
+def read_pos_sales(env, data, today):
+    zone = ZoneInfo("Asia/Seoul")
+    utc = ZoneInfo("UTC")
+    end = today.replace(day=1)
+    months = []
+    start = end
+    for _ in range(3):
+        start = (start - timedelta(days=1)).replace(day=1)
+        months.append(start.strftime("%Y-%m"))
+
+    def utc_midnight(day):
+        return datetime.combine(day, time.min, zone).astimezone(utc).replace(tzinfo=None)
+
+    register = env["pos.config"].search([
+        ("company_id", "=", env.company.id), ("name", "=", "ERPilot 편의점"),
+    ], limit=2)
+    if len(register) != 1:
+        raise ServiceUnavailable("ERPilot POS register could not be identified.")
+    product_ids = {item["odooProductId"]: item["id"] for item in data["products"] if "odooProductId" in item}
+    lines = env["pos.order.line"].search([
+        ("order_id.session_id.config_id", "=", register.id),
+        ("order_id.state", "in", ["paid", "done", "invoiced"]),
+        ("order_id.date_order", ">=", utc_midnight(start)),
+        ("order_id.date_order", "<", utc_midnight(end)),
+        ("product_id", "in", list(product_ids)),
+    ], order="id")
+    data.update(asOf=today.isoformat(), months=months, salesSource="Odoo POS", sales=[
+        {"id": line.id, "productId": product_ids[line.product_id.id],
+         "soldOn": line.order_id.date_order.replace(tzinfo=utc).astimezone(zone).date().isoformat(),
+         "status": "DONE", "quantity": max(line.qty, 0), "returns": max(-line.qty, 0)}
+        for line in lines
+    ])
 
 
 def snapshot(env):
@@ -16,12 +51,12 @@ def snapshot(env):
     value = params.get_str("erpilot.mock_sales.%s" % env.company.id)
     if not value:
         raise ServiceUnavailable("Mock sales have not been loaded.")
-    data = json.loads(value)
+    data = {"products": json.loads(value)["products"]}
     products = env["product.product"].with_context(lang="ko_KR")
     now = fields.Datetime.now()
     for item in data["products"]:
         product = products.search([
-            ("name", "=", item["name"]), ("is_storable", "=", True),
+            ("default_code", "=", item["id"]), ("is_storable", "=", True),
             ("company_id", "in", [False, env.company.id]),
         ], limit=2)
         item.update(available=None, confirmedIncoming=None, unitCost=None)
@@ -29,6 +64,7 @@ def snapshot(env):
             item["reviewReason"] = "Odoo 상품 매핑 필요"
             continue
         item["odooProductId"] = product.id
+        item["name"] = product.name
         item["available"] = max(product.free_qty, 0)
         sellers = product.seller_ids.filtered(lambda seller:
             seller.company_id.id in (False, env.company.id)
@@ -52,6 +88,7 @@ def snapshot(env):
         ])
         item["confirmedIncoming"] = sum(max(0, line.uom_id._compute_quantity(
             line.product_qty - line.qty_received, product.uom_id, round=False)) for line in lines)
+    read_pos_sales(env, data, now.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo("Asia/Seoul")).date())
     return data
 
 
@@ -115,9 +152,7 @@ class Replenishment(http.Controller):
         sales_hash = hashlib.sha256(json.dumps(current["sales"], sort_keys=True).encode()).hexdigest()
         if fresh != item or current["asOf"] != approval["asOf"] or sales_hash != approval["salesHash"]:
             raise Conflict("Inventory or purchase terms changed; request a fresh approval.")
-        months = sorted({sale["soldOn"][:7] for sale in current["sales"]}, reverse=True)[:2]
-        if len(months) != 2:
-            raise Conflict("Missing sales history.")
+        months = current["months"][:2]
         averages = []
         for month in months:
             records = [row for row in current["sales"] if row["productId"] == item["id"]
