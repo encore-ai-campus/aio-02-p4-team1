@@ -1,0 +1,54 @@
+<odoo>
+  <record id="open_overview" model="ir.actions.act_url">
+    <field name="name">매장 운영 현황</field>
+    <field name="url">/store/overview</field>
+    <field name="target">self</field>
+  </record>
+  <menuitem id="store_menu" name="편의점 운영" action="open_overview" groups="purchase.group_purchase_user" sequence="5"/>
+  <template id="page" name="매장 운영 현황">
+    <t t-call="website.layout">
+      <t t-set="additional_title">매장 운영 현황</t>
+      <t t-set="no_footer" t-value="True"/>
+      <div id="wrap" class="oe_structure">
+        <style>
+          .store-overview{max-width:1100px;margin:auto;padding:36px 24px 60px;color:#152f28}
+          .store-overview h1{font-size:clamp(32px,5vw,54px);letter-spacing:-.05em;margin:12px 0 26px}
+          .store-overview h2{font-size:22px;margin:32px 0 12px}
+          .store-overview .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+          .store-overview .card,.store-overview .panel{background:white;border:1px solid #d9e2da;border-radius:12px}
+          .store-overview .card{padding:20px}.store-overview .card strong{display:block;font-size:38px}
+          .store-overview .panel{overflow:auto}.store-overview table{border-collapse:collapse;width:100%;white-space:nowrap}
+          .store-overview th,.store-overview td{text-align:left;padding:14px;border-bottom:1px solid #e7ece7}
+          .store-overview th{font-size:14px;background:#edf2eb}.store-overview .diff{color:#93450b;font-weight:bold}
+          .store-overview .empty{padding:22px}
+        </style>
+        <main class="store-overview">
+          <p class="mb-1 fw-semibold" t-out="company.name"/>
+          <h1>매장 운영 현황</h1>
+          <section class="cards" aria-label="운영 지표">
+            <div class="card">공급업체 견적 요청<strong><t t-out="quotes"/>건</strong></div>
+            <div class="card">확정된 발주<strong><t t-out="confirmed"/>건</strong></div>
+            <div class="card">입고 처리 대기<strong t-out="('%s건' % pending) if pending is not None else '권한 없음'"/></div>
+          </section>
+          <h2>최근 확정 발주 품목</h2>
+          <div class="panel">
+            <table t-if="lines">
+              <thead><tr><th>발주서 번호</th><th>상품명</th><th>공급업체</th><th>발주 수량</th><th>입고 완료 수량</th><th>수량 차이 (발주 − 입고)</th></tr></thead>
+              <tbody>
+                <tr t-foreach="lines" t-as="line">
+                  <td><a t-att-href="'/odoo/purchase.order/%s' % line.order_id.id" t-out="line.order_id.name"/></td>
+                  <td t-out="line.product_id.display_name"/>
+                  <td t-out="line.order_id.partner_id.display_name"/>
+                  <td t-out="'%g' % line.product_qty"/>
+                  <td t-out="'%g' % line.qty_received"/>
+                  <td t-att-class="'diff' if line.product_qty != line.qty_received else ''" t-out="'%g' % (line.product_qty - line.qty_received)"/>
+                </tr>
+              </tbody>
+            </table>
+            <p class="empty" t-else="">표시할 확정 발주 품목이 없습니다.</p>
+          </div>
+        </main>
+      </div>
+    </t>
+  </template>
+</odoo>

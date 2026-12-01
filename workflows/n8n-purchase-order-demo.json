@@ -1,0 +1,87 @@
+{
+  "name": "DEMO - 발주 입고 차이 점검",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "purchase-order-demo",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c34e3959-5394-4b5a-b464-7b24e55d7720",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        260,
+        300
+      ],
+      "webhookId": "f437fe70-78e3-4f3d-8978-363054af63de"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $input.first().json.body ?? $input.first().json;\nconst errors = [];\n\nfor (const key of [\"purchaseOrder\", \"supplier\", \"product\", \"currency\"]) {\n  if (typeof body[key] !== \"string\" || body[key].trim() === \"\") {\n    errors.push(`${key} must be a non-empty string`);\n  }\n}\n\nfor (const key of [\"orderedQty\", \"receivedQty\", \"unitPrice\"]) {\n  if (typeof body[key] !== \"number\" || !Number.isFinite(body[key]) || body[key] < 0) {\n    errors.push(`${key} must be a non-negative JSON number`);\n  }\n}\n\nif (errors.length) {\n  return [{ json: { statusCode: 400, response: { error: \"Invalid input\", details: errors } } }];\n}\n\nconst { purchaseOrder, supplier, product, currency } = body;\nconst { orderedQty, receivedQty, unitPrice } = body;\nconst shortageQty = Math.max(orderedQty - receivedQty, 0);\nconst excessQty = Math.max(receivedQty - orderedQty, 0);\nconst amountDifference = Math.max(shortageQty, excessQty) * unitPrice;\nif (!Number.isFinite(amountDifference)) {\n  errors.push(\"amountDifference must be a finite number\");\n  return [{ json: { statusCode: 400, response: { error: \"Invalid input\", details: errors } } }];\n}\nconst status = shortageQty || excessQty ? \"REVIEW_REQUIRED\" : \"MATCH\";\nlet recommendation = \"수량이 일치합니다.\";\n\nif (shortageQty) {\n  recommendation = `공급업체에 ${shortageQty}개 미납 여부를 확인하고, 점주 승인 전에는 추가 발주나 입고 확정을 보류하세요.`;\n} else if (excessQty) {\n  recommendation = `초과 입고 ${excessQty}개를 확인하고 발주서와 청구 내역을 대조하세요.`;\n}\n\nreturn [{\n  json: {\n    statusCode: 200,\n    response: {\n      purchaseOrder,\n      supplier,\n      product,\n      orderedQty,\n      receivedQty,\n      shortageQty,\n      excessQty,\n      amountDifference,\n      currency,\n      status,\n      recommendation,\n      erpWritePerformed: false,\n    },\n  },\n}];"
+      },
+      "id": "93b05519-6505-4e93-88fb-f63bb68fa7d3",
+      "name": "입력 검증 및 차이 계산",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{$json.response}}",
+        "options": {
+          "responseCode": "={{$json.statusCode}}"
+        }
+      },
+      "id": "20bc2e11-0193-43bd-b700-7450cba48051",
+      "name": "결과 응답",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        740,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "입력 검증 및 차이 계산",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "입력 검증 및 차이 계산": {
+      "main": [
+        [
+          {
+            "node": "결과 응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "versionId": "932044f4-80e7-4ec9-aa09-50a84e28e662",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
