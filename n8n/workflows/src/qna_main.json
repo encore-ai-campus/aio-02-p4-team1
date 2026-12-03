@@ -184,7 +184,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ content: '답변 준비 중…', allowed_mentions: { parse: [] } }) }}"
+        "jsonBody": "={{ JSON.stringify(Object.assign({ content: '답변 준비 중…', allowed_mentions: { parse: [], replied_user: false } }, $('[N-02] 봉투 확인').first().json.action === 'thread' ? { message_reference: { message_id: $('[N-02] 봉투 확인').first().json.request_id, fail_if_not_exists: false } } : {})) }}"
       },
       "name": "답변 준비 중",
       "type": "n8n-nodes-base.httpRequest",
@@ -200,7 +200,7 @@
       "credentials": {
         "httpHeaderAuth": "@@CRED:discord_bot@@"
       },
-      "notes": "SCR-203 로딩 표시 (스트리밍 없음)"
+      "notes": "SCR-203 로딩 표시 (스트리밍 없음) · 스레드 후속 질문은 그 질문 메시지에 답장으로 올린다(2026-12-03) — 답이 늦게 와도 어느 질문의 답인지 인용으로 보인다. 알림(핑)은 끈다"
     },
     {
       "parameters": {

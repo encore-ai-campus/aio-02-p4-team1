@@ -68,7 +68,9 @@
           "mappingMode": "defineBelow",
           "value": {
             "trigger_kind": "schedule",
-            "requested_by": ""
+            "requested_by": "",
+            "app_id": "",
+            "itoken": ""
           },
           "matchingColumns": [],
           "schema": [
@@ -85,6 +87,26 @@
             {
               "id": "requested_by",
               "displayName": "requested_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "app_id",
+              "displayName": "app_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "itoken",
+              "displayName": "itoken",
               "required": false,
               "defaultMatch": false,
               "display": true,
@@ -229,7 +251,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// 대체 표시 본문 — 읽어 온 이전 메시지마다 [대체됨] · muted · '새 계획으로 대체됨 → B-…' · 버튼 비활성\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 3행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강) · 3행 카테고리별 보기(F-056, 회색 — 처리된 계획도 보기는 된다). 수량 수정(F-016 ⑦, 회색 — 처리되면 끈다)\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] },\n  { type: 1, components: [{ type: 2, style: 2, label: '카테고리별 보기', custom_id: `act:cat:${ar_id}` },\n                          { type: 2, style: 2, label: '수량 수정', custom_id: `act:catpick:${ar_id}`, disabled: off }] }];\n// 상태가 바뀌면 버튼을 모두 끈다 — 카테고리별 보기(act:cat)만 남긴다(처리된 계획도 보기만 된다, F-056 예외 처리. 대체된 계획은 누르면 안내)\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: !String(c.custom_id || '').startsWith('act:cat:') })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst list = $('대체 표시 목록').all();\nreturn $input.all().map((it, i) => { const m = it.json || {}; const L = list[i] ? list[i].json : {};\n  return { json: { url: L.url, ok: !!m.id, body: relabel(m, '대체됨', 'muted', `새 계획으로 대체됨 → \\`${L.new_batch}\\``) } }; });\n"
+        "jsCode": "// 대체 표시 본문 — 읽어 온 이전 메시지마다 [대체됨] · muted · '새 계획으로 대체됨 → B-…' · 버튼 비활성\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626, pending: 0xFFC107 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 4행(2026-12-03 디자인 발주점검.svg) — 1행 발주 전략 3: 보수형 · 균형형 · 공격형(지금 전략은 파랑 + ✓. 다시 누르면 직접 고친 수량을 그 전략 값으로 되돌린다)\n// · 2행 보기: 품절 임박 · 검토 필요 · 카테고리별(F-056, 회색 — 처리된 계획도 보기는 된다) · 3행 수량 수정(F-016 ⑦, 회색) · 4행 승인 · 초안 만들기(초록) · 거절(빨강)\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: k === cur ? 1 : 2, label: `${SN[k]}형${k === cur ? ' ✓' : ''}`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off })) },\n  { type: 1, components: [{ type: 2, style: 2, label: '품절 임박', custom_id: `act:soon:${ar_id}` },\n                          { type: 2, style: 2, label: '검토 필요', custom_id: `act:review:${ar_id}` },\n                          { type: 2, style: 2, label: '카테고리별', custom_id: `act:cat:${ar_id}` }] },\n  { type: 1, components: [{ type: 2, style: 2, label: '수량 수정', custom_id: `act:catpick:${ar_id}`, disabled: off }] },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\n// 상태가 바뀌면 버튼을 모두 끈다 — 보기 버튼(act:cat · act:soon · act:review)만 남긴다(처리된 계획도 보기만 된다, F-056 예외 처리. 대체된 계획은 누르면 안내)\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: !/^act:(cat|soon|review):/.test(String(c.custom_id || '')) })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer, ...(em.fields ? { fields: em.fields } : {}) };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst list = $('대체 표시 목록').all();\nreturn $input.all().map((it, i) => { const m = it.json || {}; const L = list[i] ? list[i].json : {};\n  return { json: { url: L.url, ok: !!m.id, body: relabel(m, '대체됨', 'muted', `새 계획으로 대체됨 → \\`${L.new_batch}\\``) } }; });\n"
       },
       "name": "대체 표시 본문",
       "type": "n8n-nodes-base.code",
