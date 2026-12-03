@@ -10,6 +10,7 @@ Odoo와 n8n으로 가상 편의점의 판매·재고·발주 업무를 자동화
 - [Odoo 운영 대시보드 애드온](addons/store_overview)
 - [발주 추천 계산 모듈](src/recommendation.mjs)
 - [모의 소비기한·매입 청구·행사 데이터](data/mock_operations/README.md)
+- [발주 추천용 과거 30일 모의 POS 판매 데이터](data/mock_pos_sales/2026-11-03_to_2026-12-02/README.md)
 
 ## 팀원용 Odoo 데이터 복원
 

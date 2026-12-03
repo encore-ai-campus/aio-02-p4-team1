@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import hashlib
 import json
@@ -71,17 +72,32 @@ def get_dates(start: date, end: date) -> list[date]:
 
 
 def main() -> None:
-    criteria_path = HERE / "generation_criteria_2027-01.json"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("criteria", nargs="?", type=Path, default=HERE / "generation_criteria.json")
+    criteria_path = parser.parse_args().criteria.resolve()
+    output_dir = criteria_path.parent
     criteria = json.loads(criteria_path.read_text(encoding="utf-8"))
-    source_path = HERE / criteria["source_products_file"]
-    weight_path = HERE / criteria["weekday_weights_file"]
+    source_path = output_dir / criteria["source_products_file"]
+    weight_path = output_dir / criteria["weekday_weights_file"]
     source = read_csv(source_path)
     rules = read_csv(weight_path)
 
+    baseline = criteria.get("baseline", criteria["existing_history"]["all_completed_pos"])
+    baseline_days = baseline["calendar_days"]
+    baseline_qty = None
+    if "baseline" in criteria:
+        baseline_qty = {
+            row["product_code"]: float(row["historical_net_qty"])
+            for row in read_csv(output_dir / baseline["file"])
+        }
     period = criteria["period_kst"]
     start = date.fromisoformat(period["start_date"])
     end = date.fromisoformat(period["end_date"])
     dates = get_dates(start, end)
+    if "recommendation_date_kst" in period:
+        reference = date.fromisoformat(period["recommendation_date_kst"])
+        if end != reference - timedelta(days=1) or date.fromisoformat(baseline["end_date_kst"]) >= start:
+            raise ValueError("The sales period must end before the recommendation date and follow the baseline.")
     if len(dates) != period["calendar_days"]:
         raise ValueError("기간의 날짜 수와 기준 파일이 일치하지 않습니다.")
 
@@ -120,6 +136,10 @@ def main() -> None:
         if not matches:
             raise ValueError(f"수요 그룹을 정할 수 없습니다: {product['product_code']}")
         rule = max(matches, key=lambda item: int(item["priority"]))
+        historical_qty = (
+            baseline_qty.get(product["product_code"], 0.0)
+            if baseline_qty is not None else float(product["historical_net_qty"])
+        )
         group = rule["demand_group"]
         product_data.append({
             "code": product["product_code"].strip(),
@@ -127,7 +147,7 @@ def main() -> None:
             "category": product["pos_categories"].strip(),
             "group": group,
             "price": parse_price(product["current_list_price_krw"]),
-            "base_lambda": max(0.0, float(product["historical_net_qty"]) / float(criteria["existing_history"]["all_completed_pos"]["calendar_days"])),
+            "base_lambda": max(0.0, historical_qty / baseline_days),
         })
 
     if len(product_data) != len(source_by_code):
@@ -150,7 +170,7 @@ def main() -> None:
             )
 
     rng = random.Random(int(criteria["random_seed"]))
-    week_numbers = {d: (d.day - 1) // 7 + 1 for d in dates}
+    week_numbers = {d: (d - start).days // 7 + 1 for d in dates}
     sku_multiplier = {p["code"]: rng.uniform(*criteria["sales_model"]["sku_level_multiplier_uniform"]) for p in product_data}
     week_multiplier = {
         (p["code"], week): rng.uniform(*criteria["sales_model"]["week_of_month_multiplier_uniform"])
@@ -215,11 +235,11 @@ def main() -> None:
                 "net_sales_quantity": daily_quantities[(day, str(product["code"]))],
             })
 
-    write_csv(HERE / criteria["outputs"]["raw_csv"], [
+    write_csv(output_dir / criteria["outputs"]["raw_csv"], [
         "sale_datetime_kst", "order_id", "product_code", "product_name", "category",
         "sale_quantity", "unit_price_krw", "sale_amount_krw",
     ], raw_rows)
-    write_csv(HERE / criteria["outputs"]["daily_csv"], [
+    write_csv(output_dir / criteria["outputs"]["daily_csv"], [
         "sale_date_kst", "product_code", "product_name", "category", "net_sales_quantity",
     ], daily_rows)
 
@@ -248,7 +268,7 @@ def main() -> None:
                 "expected_weight_index": round(expected_weekday_index[(group, weekday)], 4),
                 "observed_sales_index": round(observed_index, 4),
             })
-    write_csv(HERE / criteria["outputs"]["weekday_validation_csv"], [
+    write_csv(output_dir / criteria["outputs"]["weekday_validation_csv"], [
         "demand_group", "pos_category", "weekday", "dates_in_month", "product_count",
         "net_sales_quantity", "avg_qty_per_product_day", "expected_weight_index", "observed_sales_index",
     ], category_rows)
@@ -307,29 +327,33 @@ def main() -> None:
             passed = fri_sat_avg > mon_thu_avg
             pattern_checks.append((group, relation, fri_sat_avg, mon_thu_avg, passed))
 
-    raw_path = HERE / criteria["outputs"]["raw_csv"]
-    daily_path = HERE / criteria["outputs"]["daily_csv"]
-    weekday_path = HERE / criteria["outputs"]["weekday_validation_csv"]
-    summary_path = HERE / criteria["outputs"]["summary_markdown"]
+    raw_path = output_dir / criteria["outputs"]["raw_csv"]
+    daily_path = output_dir / criteria["outputs"]["daily_csv"]
+    weekday_path = output_dir / criteria["outputs"]["weekday_validation_csv"]
+    summary_path = output_dir / criteria["outputs"]["summary_markdown"]
     zero_days = sum(1 for row in daily_rows if int(row["net_sales_quantity"]) == 0)
     distinct_orders = len({str(row["order_id"]) for row in raw_rows})
     raw_digest, daily_digest, weekday_digest = sha256(raw_path), sha256(daily_path), sha256(weekday_path)
 
+    command = f"python {Path('data/mock_pos_sales') / HERE.name / 'generate_mock_pos_sales.py'}"
+    if output_dir != HERE:
+        command += f" data/mock_pos_sales/{output_dir.name}/{criteria_path.name}"
+    command = command.replace(chr(92), "/")
     lines = [
-        "# 2027년 1월 모의 POS 판매 생성 기준 및 검증 요약",
+        f"# {start.isoformat()} ~ {end.isoformat()} 모의 POS 판매 생성 기준 및 검증 요약",
         "",
         "## 기준 데이터와 기간",
         "",
         f"- 기준 DB: Odoo `{criteria['source_database']}` 읽기 전용 상품·판매 스냅샷 ({criteria['source_snapshot_date_kst']} KST)",
         f"- 현재 POS 상품: {len(product_data):,}종. 상품 코드·상품명·POS 카테고리는 입력 스냅샷 값을 그대로 사용했습니다.",
         f"- 기존 완료 POS 이력: {criteria['existing_history']['all_completed_pos']['start_date_kst']}~{criteria['existing_history']['all_completed_pos']['end_date_kst']} KST, {criteria['existing_history']['all_completed_pos']['orders']:,}건 주문, {criteria['existing_history']['all_completed_pos']['lines']:,}개 판매 행, 순판매 {criteria['existing_history']['all_completed_pos']['net_sales_qty']:,}개.",
-        f"- 생성 기간: **{start.isoformat()}~{end.isoformat()} KST** ({len(dates)}일). 기존 이력과 겹치지 않는 다음 완전한 달력 월입니다.",
+        f"- 생성 기간: **{start.isoformat()}~{end.isoformat()} KST** ({len(dates)}일). {period['rationale']}",
         f"- 난수 시드: `{criteria['random_seed']}`. 같은 입력 파일과 Python 표준 라이브러리로 재생성할 수 있습니다.",
         "",
         "## 생성 가정",
         "",
-        "- 상품별 기본 일 판매량은 기존 93일의 상품별 순판매량÷93으로 잡고, 상품별 고정 배수와 상품별 주차 배수를 각각 기준 파일의 균등분포 범위에서 시드로 추출했습니다.",
-        "- 일 판매량은 포아송 분포로 생성하고, 해당 상품 카테고리·이름으로 정한 수요 그룹의 월~일 가중치를 적용했습니다. 1월 실제 날짜 수 기준으로 그룹별 요일 가중치 평균을 1로 정규화했습니다.",
+        f"- 상품별 기본 일 판매량은 {baseline['start_date_kst']}~{baseline['end_date_kst']}의 순판매량÷{baseline_days}일로 잡고, 상품별 고정 배수와 주차 배수를 시드로 추출했습니다.",
+        "- 일 판매량은 포아송 분포로 생성하고, 해당 상품 카테고리·이름으로 정한 수요 그룹의 월~일 가중치를 적용했습니다. 선택한 기간의 날짜 수 기준으로 그룹별 요일 가중치 평균을 1로 정규화했습니다.",
         "- 도시락·김밥 그룹은 평일 수요 우세, 주류·안주 그룹은 금·토 수요 우세 등 그룹별로 다른 가정을 사용했습니다. 규칙과 전체 수치는 `weekday_weights.csv`에 있습니다.",
         "- 반복되는 요일 패턴 위에 SKU별 주차 변동과 포아송 무판매일이 함께 반영됩니다. 공휴일 별도 효과나 계절 효과는 추가하지 않았습니다.",
         "- 현 Odoo 상품 마스터의 `list_price`를 원 단위 반올림한 단가로 사용했습니다. 가격 이력이나 행사 가격은 새로 가정하지 않았습니다.",
@@ -339,7 +363,7 @@ def main() -> None:
         "## 산출 및 검증",
         "",
         f"- 원본: `{raw_path.name}` — {len(raw_rows):,}개 상품 행, {distinct_orders:,}개 합산 모의 주문, 판매 수량 {raw_total_qty:,}개, 매출 합계 ₩{raw_total_amount:,}.",
-        f"- 일 집계: `{daily_path.name}` — {len(daily_rows):,}행(상품 {len(product_data)}종×31일), 무판매 0 표시 {zero_days:,}행.",
+        f"- 일 집계: `{daily_path.name}` — {len(daily_rows):,}행(상품 {len(product_data)}종×{len(dates)}일), 무판매 0 표시 {zero_days:,}행.",
         f"- 요일 검증: `{weekday_path.name}` — 수요 그룹별 예상 지수와 실제 상품당 일평균 판매 지수를 요일별로 비교했습니다.",
         f"- 검증 통과: 모든 원본 행의 상품 코드·이름·카테고리 매칭 확인(기준 상품 {len(source_by_code):,}종), 중복 주문ID×상품 코드 행 없음, 원본·집계 수량 합계 일치({raw_total_qty:,}), 판매금액=수량×단가, 기간 범위 정상.",
         "- 반품 수량: 0. 모든 원본 수량은 양수이며, 집계는 날짜별 순판매량입니다.",
@@ -367,7 +391,7 @@ def main() -> None:
         "## 재생성 명령",
         "",
         "```powershell",
-        "python data/mock_pos_sales/2027-01/generate_mock_pos_sales.py",
+        command,
         "```",
         "",
         "이번 작업은 파일 생성과 검증까지이며 Odoo 적재, POS 이력 변경, 발주 추천 연동은 수행하지 않았습니다.",
