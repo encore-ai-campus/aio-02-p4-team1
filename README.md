@@ -9,10 +9,11 @@ Odoo와 n8n으로 가상 편의점의 판매·재고·발주 업무를 자동화
 - [n8n 발주·입고 차이 점검 데모](workflows/n8n-purchase-order-demo.json)
 - [Odoo 운영 대시보드 애드온](addons/store_overview)
 - [발주 추천 계산 모듈](src/recommendation.mjs)
+- [모의 소비기한·매입 청구·행사 데이터](data/mock_operations/README.md)
 
 ## 팀원용 Odoo 데이터 복원
 
-[편AI점 데이터 릴리스](https://github.com/munchkin112/PYEON-AI-JUMP/releases/tag/odoo-data-2026-12-02)의 Assets에서 `erpilot-convenience-demo-2026-12-02.zip`을 내려받아 이 저장소의 루트에 둡니다. Odoo 데이터베이스와 첨부 파일이 한 ZIP에 들어 있습니다. 이 버전에는 POS 판매 대상 720종, 초기 재고·공급처·단가, 2026년 9~11월 모의 판매 품목 기록 39,843건, 기존 발주와 POS 이력이 포함됩니다. 이전 30종의 이력은 보관되어 있으며 ERPilot POS 판매 목록에는 새 720종이 표시됩니다. 풀지 않고 그대로 사용합니다. 이미 실행 중인 Odoo와 분리된 로컬 환경을 Docker Compose로 띄웁니다.
+[편AI점 데이터 릴리스](https://github.com/munchkin112/PYEON-AI-JUMP/releases/tag/odoo-data-2026-12-03)의 Assets에서 `erpilot-convenience-demo-2026-12-03.zip`을 내려받아 이 저장소의 루트에 둡니다. Odoo 데이터베이스와 첨부 파일이 한 ZIP에 들어 있습니다. 이 스냅샷은 POS 판매 대상 720종, 공급처·단가·발주, 완료 POS 판매 줄 42,739건, 식품 610종의 모의 소비기한, 신선식품 로트 281개, 매입 청구서 초안 6건, POS 미연결 모의 행사 할인 36건을 포함합니다. 기존 POS 판매 시각은 보존됩니다. 풀지 않고 그대로 사용합니다. 이미 실행 중인 Odoo와 분리된 로컬 환경을 Docker Compose로 띄웁니다.
 
 ```powershell
 git clone https://github.com/munchkin112/PYEON-AI-JUMP.git
@@ -22,13 +23,13 @@ if (!(Test-Path .env)) {
   "ODOO_DB_PASSWORD=$([guid]::NewGuid().ToString('N'))" | Set-Content -Encoding utf8 .env
 }
 docker compose -p erpilot-team -f compose.restore.yaml up -d
-docker compose -p erpilot-team -f compose.restore.yaml cp erpilot-convenience-demo-2026-12-02.zip web:/tmp/erpilot.zip
+docker compose -p erpilot-team -f compose.restore.yaml cp erpilot-convenience-demo-2026-12-03.zip web:/tmp/erpilot.zip
 docker compose -p erpilot-team -f compose.restore.yaml exec -T web sh -c 'odoo db --db_host="$HOST" --db_user="$USER" --db_password="$PASSWORD" load --neutralize erpilot_demo /tmp/erpilot.zip'
 ```
 
 복원 명령은 새 DB `erpilot_demo`를 생성합니다. 이미 같은 이름의 DB가 있으면 명령에서 다른 이름을 지정하세요. `--neutralize`는 복원본의 자동 실행과 외부 연동을 데모 환경에 맞게 비활성화하기 위한 옵션입니다.
 
-공유본의 기존 비밀번호와 API 키는 제거되어 있습니다. 복원 후 아래 명령으로 Odoo 셸을 열어 점주 계정에 사용할 새 로컬 비밀번호를 지정합니다.
+공유본의 Odoo API 키와 외부 연동 자격 증명은 제거했고, 내부 사용자 비밀번호는 임시값 `1`로 초기화했습니다. 복원 후 아래 방법으로 점주 계정의 새 로컬 비밀번호를 지정하세요. 메일 전송·예약 작업은 중립화되어 있습니다.
 
 ```powershell
 docker compose -p erpilot-team -f compose.restore.yaml exec web sh -c 'odoo shell -d erpilot_demo --db_host="$HOST" --db_user="$USER" --db_password="$PASSWORD" --no-http'

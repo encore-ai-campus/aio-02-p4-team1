@@ -1,0 +1,5 @@
+campaign_id,selector,selection_count,discount_percent,start_offset_days,end_offset_days,discount_reason
+FRESH_NEAR_EXPIRY,near_expiry,12,20,0,0,소비기한 임박 전 할인 모의 행사
+BEVERAGE_WEEKLY,category:음료,8,10,0,6,음료 주간 행사 모의 할인
+SNACK_WEEKLY,category:과자/스낵류,10,15,0,6,과자 주간 행사 모의 할인
+FROZEN_WEEKLY,category:냉동,6,10,0,6,냉동 간편식 주간 행사 모의 할인

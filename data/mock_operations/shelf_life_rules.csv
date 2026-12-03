@@ -1,0 +1,12 @@
+match_type,match,shelf_days_min,shelf_days_max,tracking,source,notes
+name_contains,삼각|김밥|비빔밥|도시락,1,1,lot,편의점 모의 운영 기준,냉장 즉석식품의 짧은 판매기한 가정
+name_contains,샌드|토스트,2,2,lot,편의점 모의 운영 기준,샌드위치류 판매기한 가정
+name_contains,부리또|버거|브레드,3,3,lot,편의점 모의 운영 기준,간편식 판매기한 가정
+pos_category,Fresh Food,2,2,lot,편의점 모의 운영 기준,위 상품명 규칙에 해당하지 않는 신선식품
+pos_category,냉장,7,14,none,편의점 모의 운영 기준,제조사 표시가 없는 모의 데이터 범위
+pos_category,냉동,180,365,none,편의점 모의 운영 기준,제조사 표시가 없는 모의 데이터 범위
+pos_category,과자/스낵류,90,180,none,편의점 모의 운영 기준,제조사 표시가 없는 모의 데이터 범위
+pos_category,음료,90,365,none,편의점 모의 운영 기준,제조사 표시가 없는 모의 데이터 범위
+pos_category,식료,90,365,none,편의점 모의 운영 기준,제조사 표시가 없는 모의 데이터 범위
+pos_category,주류,180,365,none,편의점 모의 운영 기준,상품별 표시가 없는 모의 데이터 범위
+pos_category,반려동물,90,180,none,편의점 모의 운영 기준,반려동물 식품으로 가정
