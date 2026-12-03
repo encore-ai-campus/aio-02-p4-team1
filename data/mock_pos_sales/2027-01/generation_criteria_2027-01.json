@@ -1,0 +1,64 @@
+{
+  "project": "편AI점",
+  "artifact": "요일별 수요를 반영한 모의 POS 판매 이력",
+  "source_database": "convenience_demo",
+  "source_snapshot_date_kst": "2026-12-03",
+  "source_products_file": "source_products_2026-12-03.csv",
+  "weekday_weights_file": "weekday_weights.csv",
+  "existing_history": {
+    "all_completed_pos": {
+      "start_date_kst": "2026-09-01",
+      "end_date_kst": "2026-12-02",
+      "calendar_days": 93,
+      "orders": 190,
+      "lines": 42739,
+      "net_sales_qty": 127117,
+      "negative_return_lines": 246,
+      "products": 751,
+      "hour_buckets": 96
+    },
+    "current_pos_catalog_subset": {
+      "products": 720,
+      "lines": 39859,
+      "net_sales_qty": 105873
+    }
+  },
+  "period_kst": {
+    "start_date": "2027-01-01",
+    "end_date": "2027-01-31",
+    "calendar_days": 31,
+    "rationale": "기존 이력 마지막 날짜(2026-12-02) 뒤의 첫 완전한 달력 월이며, Odoo 원본 이력과 기간이 겹치지 않음"
+  },
+  "random_seed": 20270103,
+  "sales_model": {
+    "sku_base_daily_lambda": "max(0, historical_net_qty / 93 calendar days)",
+    "weekday_weight_normalization": "선택 기간 31일에 대해 각 수요 그룹의 요일 원시 가중치 평균이 1이 되도록 정규화",
+    "sku_level_multiplier_uniform": [0.9, 1.1],
+    "week_of_month_multiplier_uniform": [0.9, 1.1],
+    "week_of_month_multiplier_grain": "상품 코드별×주차별로 독립 추출",
+    "week_of_month_definition": "월의 1~7일=1주차, 8~14일=2주차, 15~21일=3주차, 22~28일=4주차, 29일 이후=5주차",
+    "daily_quantity_distribution": "Poisson(lambda)",
+    "hour_allocation": "수요 그룹별 시간대 프로필로 상품별·날짜별 수량을 시간 버킷에 다항 배분",
+    "order_id_grain": "날짜×시간 버킷 하나를 모의 집계 주문 한 건으로 사용. 실제 고객 영수증 단위가 아님",
+    "order_timestamp": "각 날짜×시간 버킷에 KST 분·초를 시드 기반으로 1회 지정하고 해당 버킷의 모든 상품 행에 동일 적용",
+    "returns": "신규 파일에는 반품을 생성하지 않음. 모든 수량은 양수 판매이며 순판매량=판매량",
+    "selling_price": "Odoo 상품 마스터의 현재 list_price를 원 단위로 반올림해 사용",
+    "no_sales_days": "Poisson 표본 결과 0개인 SKU·날짜도 일일 집계 CSV에 0으로 기록",
+    "holiday_and_seasonality": "공휴일·계절 효과는 별도 반영하지 않음"
+  },
+  "hour_profiles_kst": {
+    "meal": {"hours": [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21], "weights": [0.35, 0.70, 1.10, 0.85, 0.70, 1.30, 2.00, 1.80, 1.00, 0.70, 0.65, 0.85, 1.20, 1.35, 1.10, 0.75]},
+    "snack": {"hours": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "weights": [0.25, 0.35, 0.40, 0.40, 0.45, 0.55, 0.60, 0.80, 1.00, 1.10, 1.00, 0.90, 1.05, 1.35, 1.50, 1.40]},
+    "frozen": {"hours": [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "weights": [0.25, 0.40, 0.50, 0.50, 0.50, 0.60, 0.65, 0.80, 0.95, 1.00, 1.05, 1.05, 1.10, 1.35, 1.40, 1.20]},
+    "chilled": {"hours": [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "weights": [0.35, 0.65, 1.00, 0.95, 0.85, 0.85, 0.90, 0.90, 0.90, 0.95, 1.00, 1.10, 1.20, 1.20, 1.00, 0.80, 0.55]},
+    "drink": {"hours": [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "weights": [0.25, 0.50, 0.90, 0.90, 0.80, 0.90, 1.10, 1.20, 1.25, 1.25, 1.20, 1.10, 1.00, 1.00, 1.00, 1.10, 1.20]},
+    "alcohol": {"hours": [0, 1, 2, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "weights": [0.55, 0.45, 0.25, 0.10, 0.15, 0.20, 0.20, 0.25, 0.30, 0.40, 0.40, 0.40, 0.45, 0.55, 0.80, 1.20, 1.45, 1.60, 1.65, 1.40, 0.90]},
+    "flat": {"hours": [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "weights": [0.30, 0.55, 0.85, 0.90, 0.95, 1.00, 1.00, 1.00, 1.00, 1.00, 1.05, 1.10, 1.15, 1.15, 1.00, 0.65]}
+  },
+  "outputs": {
+    "raw_csv": "mock_pos_sales_2027-01_raw.csv",
+    "daily_csv": "mock_pos_sales_2027-01_daily.csv",
+    "weekday_validation_csv": "category_weekday_validation_2027-01.csv",
+    "summary_markdown": "validation_summary_2027-01.md"
+  }
+}
