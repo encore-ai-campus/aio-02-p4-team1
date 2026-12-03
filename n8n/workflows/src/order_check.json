@@ -27,7 +27,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "WITH busy AS (SELECT batch_id, created_at FROM order_batch WHERE status = 'running' AND created_at > now() - interval '15 minutes' ORDER BY created_at DESC LIMIT 1), d AS (SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYYMMDD') AS ymd), seq AS (SELECT coalesce(max(substring(o.batch_id from '^B-[0-9]{8}-([0-9]+)$')::int), 0) + 1 AS n FROM d LEFT JOIN order_batch o ON o.batch_id LIKE 'B-' || d.ymd || '-%'), ins AS (INSERT INTO order_batch (batch_id, trigger_kind, requested_by, as_of, status, n8n_execution_id)  SELECT 'B-' || d.ymd || '-' || lpad(seq.n::text, 2, '0'), $1::text, nullif($2::text, ''), now(), 'running', $3::text FROM d, seq  WHERE NOT EXISTS (SELECT 1 FROM busy) RETURNING batch_id, as_of) SELECT json_build_object('batch', (SELECT row_to_json(ins) FROM ins), 'busy', (SELECT row_to_json(busy) FROM busy)) AS x;",
+        "query": "WITH busy AS (SELECT batch_id, created_at FROM order_batch WHERE status = 'running' AND created_at > now() - interval '15 minutes' ORDER BY created_at DESC LIMIT 1), d AS (SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYYMMDD') AS ymd), seq AS (SELECT coalesce(max(substring(o.batch_id from '^B-[0-9]{8}-([0-9]+)$')::int), 0) + 1 AS n FROM d LEFT JOIN order_batch o ON o.batch_id LIKE 'B-' || d.ymd || '-%'), ins AS (INSERT INTO order_batch (batch_id, trigger_kind, requested_by, as_of, status, n8n_execution_id)  SELECT 'B-' || d.ymd || '-' || lpad(seq.n::text, 2, '0'), $1::text, nullif($2::text, ''), now(), 'running', $3::text FROM d, seq  WHERE NOT EXISTS (SELECT 1 FROM busy) RETURNING batch_id, as_of) SELECT json_build_object('batch', (SELECT row_to_json(ins) FROM ins), 'busy', (SELECT row_to_json(busy) FROM busy), 'ai_enabled', coalesce((SELECT (value #>> '{}')::boolean FROM policy_setting WHERE category_id = 0 AND item = 'ai_enabled'), (SELECT (default_value #>> '{}')::boolean FROM policy_item WHERE item = 'ai_enabled'), true)) AS x;",
         "options": {
           "queryReplacement": "={{ [ $json.trigger_kind || 'manual', $json.requested_by || '', $execution.id ] }}"
         }
@@ -215,13 +215,224 @@
     },
     {
       "parameters": {
-        "jsCode": "// 저장 준비 — F-020(배치 · 상품별 결과) · F-017(승인 요청 1회용) · F-003(이전 계획 대체)의 입력을 만든다\n// batch_item = 엔진 결과(F-005 ~ F-012) 상품별 사본 — 이후 /근거 · 예상 이슈(TOOL-004 · 005)가 다시 계산하지 않고 읽는다\n// profit_table 에 공급처(supplier_id)를 함께 둔다 — 전략 선택(F-016)이 추천 밖 상품을 넣을 때 쓴다\n// 승인 요청 줄 = 판정 '추천' 상품의 기본 전략 수량 · 금액 · 단가(엔진 원가) · 공급처(D-10 결정 23)\nconst e = $input.first().json || {};\nconst b = $('배치 시작').first().json.x.batch;\nconst ps = Array.isArray(e.products) ? e.products : [];\nconst rows = ps.map(p => ({ product_id: p.product_id, product_code: p.code || null, product_name: p.name, category_id: (p.pos_category_ids || [])[0] ?? null,\n  category_name: p.category || null, product_class: ['fresh', 'general', 'slow'].includes(p.product_class) ? p.product_class : null,\n  verdict: (p.verdict && p.verdict.verdict) || 'review', reason_code: p.verdict ? p.verdict.reason_code : 'undecided',\n  data_flags: p.flags || null, policy_applied: p.policy || null, forecast: p.forecast || null, simulation: p.future_stock || null,\n  profit_table: p.optimization ? { ...p.optimization, supplier_id: p.supplier ? p.supplier.partner_id : null } : null, strategies: p.strategies || null, default_qty: p.verdict && Number.isFinite(p.verdict.order_qty) ? p.verdict.order_qty : null }));\nconst rec = ps.filter(p => p.verdict && p.verdict.verdict === 'recommend' && Number(p.verdict.order_qty) > 0);\nconst lines = rec.map(p => ({ product_id: p.product_id, code: p.code, name: p.name, category: p.category, qty: p.verdict.order_qty, amount: p.verdict.order_amount,\n  unit_cost: (p.optimization && p.optimization.cost) || (p.supplier && p.supplier.unit_cost) || p.standard_cost || null,\n  supplier_id: p.supplier ? p.supplier.partner_id : null, strategy: p.verdict.strategy, warnings: p.policy_warnings || [] }));\nconst strat = (() => { const c = {}; for (const l of lines) c[l.strategy] = (c[l.strategy] || 0) + 1; return Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || 'bal'; })();\nconst total = Math.round(lines.reduce((s, l) => s + (Number(l.amount) || 0), 0));\nconst ar_id = `AR-${b.batch_id.slice(2)}-1`;   // AR-<배치 날짜>-<배치 번호>-<순번> (D-07)\nconst warn = lines.filter(l => l.warnings.length).map(l => ({ product_id: l.product_id, warnings: l.warnings }));\nconst summary = { verdict: e.verdict_summary || null, strategy_totals: e.strategy_totals || null, products: ps.length, default_strategy: strat,\n  approval_total: total, approval_lines: lines.length, engine_execution_id: e.n8n_execution_id || null };\nreturn [{ json: { ok: e.status === 'ok' || e.status === 'partial', engine_status: e.status, batch_id: b.batch_id, as_of: b.as_of, ar_id, strategy: strat, total,\n  rows_json: JSON.stringify(rows), lines_json: JSON.stringify(lines), warn_json: JSON.stringify(warn), summary_json: JSON.stringify(summary), tp_json: JSON.stringify(e.time_pattern || null),\n  products: ps.length, recommend: lines.length } }];\n"
+        "jsCode": "// [N-26] 설명 준비 — F-013 ① 대상 = 추천 + 검토 필요(발주 불필요는 사유 문구로 대신). 사용자 식별자 없음(NFR-016)\n// 상품별 계산 원본을 짧은 JSON 으로(숫자는 미리 반올림 — LLM 은 이 값만 옮긴다) · 30종씩 묶어 묶음당 1회(D-11 R-6). 첫 묶음만 배치 요약도 쓴다\n// 킬 스위치(ai_enabled = false) · 엔진 실패면 부르지 않는다(skip) — 수량 · 금액에는 영향 없음\n// ── F-013 · F-014 공통: 상품 입력 · 숫자 대조 · 금지 패턴 (D-11 3절 1 · 2 · 4 · 7) ──\nconst r1 = n => Number.isFinite(Number(n)) ? Math.round(Number(n) * 10) / 10 : null;\nconst CLS = { fresh: '신선', general: '일반', slow: '저회전' };\nconst SNK = { cons: '보수', bal: '균형', aggr: '공격' };\nconst REASON_TXT = { fresh_no_expiry: '신선 상품인데 소비기한 정보가 없다', slow_in_stock: '저회전 상품이고 재고가 있다', missing_required: '필수 항목 조회 실패', fetch_failed: 'ERP 조회 실패',\n  no_cost: '원가 정보 없음', reverse_margin: '판매가가 원가보다 낮다', strategy_order: '전략 수량 순서 이상', default_na: '기본 전략을 적용할 수 없다', exception_unknown: '예외 정책 확인 필요', new_product: '신상품(판매 이력 부족)', discontinued: '판매 중단 상품' };\nconst FORBID = [/반드시/, /확실히/, /틀림없이/, /최적/, /가장\\s*좋은/, /무조건/, /발주했/, /확정했/, /처리했/, /승인했/, /주문했/, /해\\s*드리겠/, /<@/, /\\d{17,20}/];\nconst numsIn = s => (String(s).match(/\\d+(?:,\\d{3})*(?:\\.\\d+)?/g) || []).map(x => Number(x.replace(/,/g, '')));\nconst allowedOf = (obj) => { const set = new Set(); const walk = v => { if (v == null) return; if (typeof v === 'number') { set.add(v); return; }\n  if (typeof v === 'string') { numsIn(v).forEach(n => set.add(n)); return; } if (Array.isArray(v)) v.forEach(walk); else if (typeof v === 'object') Object.entries(v).forEach(([k, x]) => { numsIn(k).forEach(n => set.add(n)); walk(x); }); };\n  walk(obj); return set; };\n// 문장 검사 — 실패 사유 목록(없으면 통과). 숫자는 그 상품(또는 배치) 입력에 있는 값만\nconst checkText = (text, allowed, maxLen) => { const bad = []; const t = String(text || '').trim();\n  if (!t) bad.push('비어 있음'); if (t.length > maxLen) bad.push(`${maxLen}자 초과(${t.length}자)`);\n  for (const n of numsIn(t)) if (!allowed.has(n)) bad.push(`입력에 없는 숫자 ${n}`);\n  for (const re of FORBID) if (re.test(t)) bad.push(`금지 표현(${re.source})`);\n  return bad; };\nconst parseOut = s => { if (typeof s !== 'string') return null; const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) return null;\n  try { const o = JSON.parse(s.slice(a, b + 1)); return o && Array.isArray(o.items) ? o : null; } catch (e) { return null; } };\n\nconst CHUNK = 30;\nconst st = $('배치 시작').first().json.x || {}; const e = $('[TOOL-102] 엔진').first().json || {};\nif (st.ai_enabled === false) return [{ json: { skip: true, status: 'off' } }];\nif (!['ok', 'partial'].includes(e.status) || !Array.isArray(e.products)) return [{ json: { skip: true, status: 'engine_failed' } }];\nconst asof = new Date(Date.parse(st.batch.as_of) + 9 * 3600e3).toISOString().slice(0, 10);\nconst dplus = lab => { const m = /^(\\d{4}-\\d{2}-\\d{2})/.exec(String(lab || '')); return m ? `D+${Math.round((Date.parse(m[1]) - Date.parse(asof)) / 864e5)}` : (lab || '없음'); };\nconst vd = p => (p.verdict && p.verdict.verdict) || 'review';\nconst tgt = e.products.filter(p => ['recommend', 'review'].includes(vd(p)));\nconst inp = tgt.map(p => { const f = p.forecast || {}, s = p.future_stock || {}, v = p.verdict || {};\n  const strat = {}; for (const k of ['cons', 'bal', 'aggr']) { const x = p.strategies && p.strategies[k]; if (x && Number.isFinite(Number(x.q))) strat[SNK[k]] = { 수량: x.q, 금액: Math.round(x.amount || 0), 기대이익: Math.round(x.profit || 0), 예상폐기: r1(x.waste), 미충족: r1(x.unmet) }; }\n  return { id: p.product_id, 상품: p.name, 카테고리: p.category || null, 분류: CLS[p.product_class] || null, 판정: vd(p) === 'recommend' ? '추천' : '검토 필요',\n    ...(vd(p) === 'review' ? { 사유: REASON_TXT[v.reason_code] || v.reason_code || '확인 필요' } : { 기본추천: { 전략: SNK[v.strategy] || v.strategy, 수량: v.order_qty, 금액: Math.round(v.order_amount || 0) } }),\n    예상수요: { 최근14일_하루평균: r1(f.recent14_avg), 분석기간_하루평균: r1(f.period_avg), 판매일수: f.horizon ? f.horizon.sell_days : null,\n      요일별: (f.lambda || []).map(x => `${x.dow} ${r1(x.lambda)}`), 요일반영: f.weekday && f.weekday.source ? '적용' : '없음' },\n    재고: { 현재: r1(s.start_on_hand), 품절예상: dplus(s.stockout_label), 미충족예상: r1(s.unmet_total), 폐기위험: r1(s.waste_risk), 메모: s.notes || [] },\n    전략: strat }; });\nconst v = e.verdict_summary || {};\nconst batch = { 추천: v.recommend ?? 0, 검토필요: v.review ?? 0, 발주불필요: v.none ?? 0, 기본추천합계: Math.round(tgt.filter(p => vd(p) === 'recommend').reduce((a, p) => a + (p.verdict.order_amount || 0), 0)),\n  품절임박_추천: inp.filter(x => x.판정 === '추천' && /^D\\+[01]$/.test(x.재고.품절예상)).length,\n  카테고리별_추천: Object.entries(inp.filter(x => x.판정 === '추천').reduce((a, x) => (a[x.카테고리 || '-'] = (a[x.카테고리 || '-'] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `${k} ${n}`) };\nconst out = [];\nfor (let i = 0; i < inp.length; i += CHUNK) { const part = inp.slice(i, i + CHUNK); const first = i === 0;\n  out.push({ json: { skip: false, chunk: out.length, ids: part.map(x => x.id), with_summary: first, batch: first ? batch : null,\n    user_text: `아래 상품 ${part.length}종의 계산 결과를 설명하라.${first ? ' 배치 요약도 쓴다(배치 정보만 근거로).' : ' 배치 요약은 빈 문자열로 둔다.'}\\n`\n      + `출력 형식(JSON 하나): {\"items\":[{\"product_id\":상품 id,\"note\":\"설명\"}],\"summary\":\"${first ? '배치 요약' : ''}\"}\\n`\n      + (first ? `배치 정보: ${JSON.stringify(batch)}\\n` : '') + `상품: ${JSON.stringify(part)}`,\n    input: part } });\n}\nif (!out.length) return [{ json: { skip: true, status: 'no_target' } }];\nreturn out;\n"
+      },
+      "name": "설명 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -400
+      ],
+      "id": "72500000-0000-4000-8000-000000000013"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.skip ? 1 : 0 }}"
+      },
+      "name": "설명 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1540,
+        -400
+      ],
+      "id": "72500000-0000-4000-8000-000000000014",
+      "notes": "0 설명 생성 · 1 킬 스위치 꺼짐 · 엔진 실패 · 대상 없음 → 설명 확정(설명 없음)"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.user_text }}",
+        "needsFallback": true,
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "@@PROMPT:explain@@"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "name": "[N-26] AI 설명",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1760,
+        -500
+      ],
+      "id": "72500000-0000-4000-8000-000000000015",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "F-013 · D-11 R-6 explain — 30종 묶음당 1회(동시 5묶음). 주 Anthropic · 실패 시 OpenAI. 호출 실패 = 설명 없이 게시(F-013 예외)"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_MAIN_MODEL@@",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "name": "주 모델 ([N-26] AI 설명)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        1700,
+        -300
+      ],
+      "id": "72500000-0000-4000-8000-000000000016",
+      "credentials": {
+        "anthropicApi": "@@CRED:llm_anthropic@@"
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_SUB_MODEL@@",
+          "mode": "id"
+        },
+        "responsesApiEnabled": "@@VAR:LLM_RESPONSES_API@@",
+        "options": {}
+      },
+      "name": "대체 모델 ([N-26] AI 설명)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1840,
+        -300
+      ],
+      "id": "72500000-0000-4000-8000-000000000017",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// [N-27] 설명 검증 — F-014 Verifier = 규칙(LLM Judge 없음, D-12 8번 (3)). ① 설명 속 숫자 ⊂ 그 상품 입력 숫자 ② 금지 패턴(D-11 3절 1 · 2 · 7) ③ 길이 · 형식\n// 실패한 상품만 모아 실패 내역을 붙인 재작성 요청(묶음당 1개)을 낸다 — 1회만. LLM 호출 오류(F-013 예외)는 재작성하지 않고 '설명 없음'\n// 검증기 자체 오류는 실패로 본다(통과로 처리하지 않는다)\n// ── F-013 · F-014 공통: 상품 입력 · 숫자 대조 · 금지 패턴 (D-11 3절 1 · 2 · 4 · 7) ──\nconst r1 = n => Number.isFinite(Number(n)) ? Math.round(Number(n) * 10) / 10 : null;\nconst CLS = { fresh: '신선', general: '일반', slow: '저회전' };\nconst SNK = { cons: '보수', bal: '균형', aggr: '공격' };\nconst REASON_TXT = { fresh_no_expiry: '신선 상품인데 소비기한 정보가 없다', slow_in_stock: '저회전 상품이고 재고가 있다', missing_required: '필수 항목 조회 실패', fetch_failed: 'ERP 조회 실패',\n  no_cost: '원가 정보 없음', reverse_margin: '판매가가 원가보다 낮다', strategy_order: '전략 수량 순서 이상', default_na: '기본 전략을 적용할 수 없다', exception_unknown: '예외 정책 확인 필요', new_product: '신상품(판매 이력 부족)', discontinued: '판매 중단 상품' };\nconst FORBID = [/반드시/, /확실히/, /틀림없이/, /최적/, /가장\\s*좋은/, /무조건/, /발주했/, /확정했/, /처리했/, /승인했/, /주문했/, /해\\s*드리겠/, /<@/, /\\d{17,20}/];\nconst numsIn = s => (String(s).match(/\\d+(?:,\\d{3})*(?:\\.\\d+)?/g) || []).map(x => Number(x.replace(/,/g, '')));\nconst allowedOf = (obj) => { const set = new Set(); const walk = v => { if (v == null) return; if (typeof v === 'number') { set.add(v); return; }\n  if (typeof v === 'string') { numsIn(v).forEach(n => set.add(n)); return; } if (Array.isArray(v)) v.forEach(walk); else if (typeof v === 'object') Object.entries(v).forEach(([k, x]) => { numsIn(k).forEach(n => set.add(n)); walk(x); }); };\n  walk(obj); return set; };\n// 문장 검사 — 실패 사유 목록(없으면 통과). 숫자는 그 상품(또는 배치) 입력에 있는 값만\nconst checkText = (text, allowed, maxLen) => { const bad = []; const t = String(text || '').trim();\n  if (!t) bad.push('비어 있음'); if (t.length > maxLen) bad.push(`${maxLen}자 초과(${t.length}자)`);\n  for (const n of numsIn(t)) if (!allowed.has(n)) bad.push(`입력에 없는 숫자 ${n}`);\n  for (const re of FORBID) if (re.test(t)) bad.push(`금지 표현(${re.source})`);\n  return bad; };\nconst parseOut = s => { if (typeof s !== 'string') return null; const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) return null;\n  try { const o = JSON.parse(s.slice(a, b + 1)); return o && Array.isArray(o.items) ? o : null; } catch (e) { return null; } };\n\nconst P = $('설명 준비').all().map(x => x.json); const R = $input.all().map(x => x.json);\nconst notes = {}, fails = {}, llmFailed = []; let summary = null, summaryBad = null; const rewrites = [];\nP.forEach((c, i) => { const r = R[i] || {}; const txt = r.text ?? r.response ?? null;\n  if (r.error || txt == null) { llmFailed.push(...c.ids); return; }\n  const o = parseOut(txt); const byId = new Map(((o && o.items) || []).map(x => [Number(x.product_id), x.note]));\n  const badItems = [];\n  for (const it of c.input) { const why = o ? checkText(byId.get(it.id), allowedOf(it), 120) : ['JSON 형식 아님'];\n    if (why.length) { fails[it.id] = why; badItems.push(it); } else notes[it.id] = String(byId.get(it.id)).trim(); }\n  if (c.with_summary) { const why = o ? checkText(o.summary, allowedOf(c.batch), 200) : ['JSON 형식 아님']; if (why.length) summaryBad = why; else summary = String(o.summary).trim(); }\n  if (badItems.length || (c.with_summary && summaryBad)) rewrites.push({ chunk: c.chunk, input: badItems, ids: badItems.map(x => x.id), with_summary: !!(c.with_summary && summaryBad), batch: c.batch,\n    user_text: `이전 설명이 검증을 통과하지 못했다. 아래 실패 내역을 고쳐 다시 써라. 숫자는 그 상품 입력에 있는 값만 쓰고, 금지 표현을 쓰지 않는다.\\n`\n      + `실패 내역: ${JSON.stringify(Object.fromEntries(badItems.map(x => [x.id, fails[x.id]])))}${c.with_summary && summaryBad ? ` / 배치 요약: ${JSON.stringify(summaryBad)}` : ''}\\n`\n      + `출력 형식(JSON 하나): {\"items\":[{\"product_id\":상품 id,\"note\":\"설명\"}],\"summary\":\"${c.with_summary && summaryBad ? '배치 요약' : ''}\"}\\n`\n      + (c.with_summary && summaryBad ? `배치 정보: ${JSON.stringify(c.batch)}\\n` : '') + `상품: ${JSON.stringify(badItems)}` });\n});\nconst state = { notes, fails, llm_failed: llmFailed, summary, summary_bad: summaryBad, first_pass: { ok: Object.keys(notes).length, failed: Object.keys(fails).length, llm_failed: llmFailed.length } };\nif (!rewrites.length) return [{ json: { rewrite: false, state } }];\nreturn rewrites.map((r, i) => ({ json: { rewrite: true, ...r, state: i === 0 ? state : null } }));\n"
+      },
+      "name": "[N-27] 설명 검증",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -500
+      ],
+      "id": "72500000-0000-4000-8000-000000000018"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.rewrite ? 0 : 1 }}"
+      },
+      "name": "재작성 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2200,
+        -500
+      ],
+      "id": "72500000-0000-4000-8000-000000000019",
+      "notes": "0 검증 실패 상품 재작성(1회) · 1 전부 통과 → 설명 확정"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.user_text }}",
+        "needsFallback": true,
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "@@PROMPT:explain@@"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "name": "[N-26] 재작성",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        2420,
+        -600
+      ],
+      "id": "72500000-0000-4000-8000-000000000020",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "F-014 ③ 실패 내역을 붙인 재작성 — 1회만(뒤로 가는 연결 없음, D-12)"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_MAIN_MODEL@@",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "name": "주 모델 ([N-26] 재작성)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        2360,
+        -400
+      ],
+      "id": "72500000-0000-4000-8000-000000000021",
+      "credentials": {
+        "anthropicApi": "@@CRED:llm_anthropic@@"
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_SUB_MODEL@@",
+          "mode": "id"
+        },
+        "responsesApiEnabled": "@@VAR:LLM_RESPONSES_API@@",
+        "options": {}
+      },
+      "name": "대체 모델 ([N-26] 재작성)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        2500,
+        -400
+      ],
+      "id": "72500000-0000-4000-8000-000000000022",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 설명 확정 — F-014 ③ 재작성 결과를 같은 규칙으로 다시 검사 → ④ 또 실패한 상품은 '검토 필요(설명 검증 실패)'로 바꾸고 설명을 뺀다(저장 준비가 반영)\n// status: ok(전부 통과) · partial(일부 설명 없음 · 검증 실패) · failed(설명 하나도 없음 — F-013 예외 'AI 설명 생성 실패') · off(킬 스위치) · skipped\n// ── F-013 · F-014 공통: 상품 입력 · 숫자 대조 · 금지 패턴 (D-11 3절 1 · 2 · 4 · 7) ──\nconst r1 = n => Number.isFinite(Number(n)) ? Math.round(Number(n) * 10) / 10 : null;\nconst CLS = { fresh: '신선', general: '일반', slow: '저회전' };\nconst SNK = { cons: '보수', bal: '균형', aggr: '공격' };\nconst REASON_TXT = { fresh_no_expiry: '신선 상품인데 소비기한 정보가 없다', slow_in_stock: '저회전 상품이고 재고가 있다', missing_required: '필수 항목 조회 실패', fetch_failed: 'ERP 조회 실패',\n  no_cost: '원가 정보 없음', reverse_margin: '판매가가 원가보다 낮다', strategy_order: '전략 수량 순서 이상', default_na: '기본 전략을 적용할 수 없다', exception_unknown: '예외 정책 확인 필요', new_product: '신상품(판매 이력 부족)', discontinued: '판매 중단 상품' };\nconst FORBID = [/반드시/, /확실히/, /틀림없이/, /최적/, /가장\\s*좋은/, /무조건/, /발주했/, /확정했/, /처리했/, /승인했/, /주문했/, /해\\s*드리겠/, /<@/, /\\d{17,20}/];\nconst numsIn = s => (String(s).match(/\\d+(?:,\\d{3})*(?:\\.\\d+)?/g) || []).map(x => Number(x.replace(/,/g, '')));\nconst allowedOf = (obj) => { const set = new Set(); const walk = v => { if (v == null) return; if (typeof v === 'number') { set.add(v); return; }\n  if (typeof v === 'string') { numsIn(v).forEach(n => set.add(n)); return; } if (Array.isArray(v)) v.forEach(walk); else if (typeof v === 'object') Object.entries(v).forEach(([k, x]) => { numsIn(k).forEach(n => set.add(n)); walk(x); }); };\n  walk(obj); return set; };\n// 문장 검사 — 실패 사유 목록(없으면 통과). 숫자는 그 상품(또는 배치) 입력에 있는 값만\nconst checkText = (text, allowed, maxLen) => { const bad = []; const t = String(text || '').trim();\n  if (!t) bad.push('비어 있음'); if (t.length > maxLen) bad.push(`${maxLen}자 초과(${t.length}자)`);\n  for (const n of numsIn(t)) if (!allowed.has(n)) bad.push(`입력에 없는 숫자 ${n}`);\n  for (const re of FORBID) if (re.test(t)) bad.push(`금지 표현(${re.source})`);\n  return bad; };\nconst parseOut = s => { if (typeof s !== 'string') return null; const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) return null;\n  try { const o = JSON.parse(s.slice(a, b + 1)); return o && Array.isArray(o.items) ? o : null; } catch (e) { return null; } };\n\nconst prep = $('설명 준비').first().json;\nif (prep.skip) return [{ json: { status: prep.status === 'off' ? 'off' : 'skipped', reason: prep.status, notes: {}, verifier_failed: [], summary: null, detail: {} } }];\nconst V = $('[N-27] 설명 검증').all().map(x => x.json); const st = V[0].state;\nconst notes = { ...st.notes }; const final_fail = {}; let summary = st.summary; const rewritten = [];\nif (V[0].rewrite) { const R = $('[N-26] 재작성').isExecuted ? $('[N-26] 재작성').all().map(x => x.json) : [];\n  V.forEach((c, i) => { const r = R[i] || {}; const txt = r.text ?? r.response ?? null; const o = r.error ? null : parseOut(txt);\n    const byId = new Map(((o && o.items) || []).map(x => [Number(x.product_id), x.note]));\n    for (const it of c.input) { const why = o ? checkText(byId.get(it.id), allowedOf(it), 120) : [r.error ? '재작성 호출 실패' : 'JSON 형식 아님'];\n      if (why.length) final_fail[it.id] = { first: st.fails[it.id], second: why }; else { notes[it.id] = String(byId.get(it.id)).trim(); rewritten.push(it.id); } }\n    if (c.with_summary) { const why = o ? checkText(o.summary, allowedOf(c.batch), 200) : ['재작성 실패']; summary = why.length ? null : String(o.summary).trim(); } });\n}\nconst n = Object.keys(notes).length;\nconst status = n === 0 && !summary ? 'failed' : (Object.keys(final_fail).length || st.llm_failed.length || !summary) ? 'partial' : 'ok';\nreturn [{ json: { status, notes, summary, verifier_failed: Object.keys(final_fail).map(Number), rewritten,\n  detail: { first_pass: st.first_pass, rewritten: rewritten.length, final_fail, llm_failed: st.llm_failed, summary_first: st.summary_bad } } }];\n"
+      },
+      "name": "설명 확정",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -400
+      ],
+      "id": "72500000-0000-4000-8000-000000000023"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 저장 준비 — F-020(배치 · 상품별 결과) · F-017(승인 요청 1회용) · F-003(이전 계획 대체)의 입력을 만든다\n// batch_item = 엔진 결과(F-005 ~ F-012) 상품별 사본 — 이후 /근거 · 예상 이슈(TOOL-004 · 005)가 다시 계산하지 않고 읽는다\n// profit_table 에 공급처(supplier_id)를 함께 둔다 — 전략 선택(F-016)이 추천 밖 상품을 넣을 때 쓴다\n// 승인 요청 줄 = 판정 '추천' 상품의 기본 전략 수량 · 금액 · 단가(엔진 원가) · 공급처(D-10 결정 23)\nconst e = $('[TOOL-102] 엔진').first().json || {};\n// F-013 · F-014 결과 — 설명(batch_item.explanation) · 검증 내역(verifier). 재작성 뒤에도 실패한 상품은 '검토 필요(설명 검증 실패)'로 바꾸고 승인 요청 줄에서 뺀다(F-014 ④)\nconst ex = $('설명 확정').first().json || {}; const vf = new Set((ex.verifier_failed || []).map(Number));\nconst fixV = p => vf.has(p.product_id) ? { ...p, verdict: { ...(p.verdict || {}), verdict: 'review', reason_code: 'verifier_failed', order_qty: null, order_amount: null } } : p;\nconst exDetail = ex.detail || {};\nconst b = $('배치 시작').first().json.x.batch;\nconst ps = (Array.isArray(e.products) ? e.products : []).map(fixV);\nconst rows = ps.map(p => ({ product_id: p.product_id, product_code: p.code || null, product_name: p.name, category_id: (p.pos_category_ids || [])[0] ?? null,\n  category_name: p.category || null, product_class: ['fresh', 'general', 'slow'].includes(p.product_class) ? p.product_class : null,\n  verdict: (p.verdict && p.verdict.verdict) || 'review', reason_code: p.verdict ? p.verdict.reason_code : 'undecided',\n  data_flags: p.flags || null, policy_applied: p.policy || null, forecast: p.forecast || null, simulation: p.future_stock || null,\n  explanation: (ex.notes || {})[p.product_id] || null, verifier: vf.has(p.product_id) ? { result: 'failed', ...((exDetail.final_fail || {})[p.product_id] || {}) } : (ex.notes || {})[p.product_id] ? { result: (ex.rewritten || []).includes(p.product_id) ? 'rewritten' : 'passed' } : null,\n  profit_table: p.optimization ? { ...p.optimization, supplier_id: p.supplier ? p.supplier.partner_id : null } : null, strategies: p.strategies || null, default_qty: p.verdict && Number.isFinite(p.verdict.order_qty) ? p.verdict.order_qty : null }));\nconst rec = ps.filter(p => p.verdict && p.verdict.verdict === 'recommend' && Number(p.verdict.order_qty) > 0);\nconst lines = rec.map(p => ({ product_id: p.product_id, code: p.code, name: p.name, category: p.category, qty: p.verdict.order_qty, amount: p.verdict.order_amount,\n  unit_cost: (p.optimization && p.optimization.cost) || (p.supplier && p.supplier.unit_cost) || p.standard_cost || null,\n  supplier_id: p.supplier ? p.supplier.partner_id : null, strategy: p.verdict.strategy, warnings: p.policy_warnings || [] }));\nconst strat = (() => { const c = {}; for (const l of lines) c[l.strategy] = (c[l.strategy] || 0) + 1; return Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || 'bal'; })();\nconst total = Math.round(lines.reduce((s, l) => s + (Number(l.amount) || 0), 0));\nconst ar_id = `AR-${b.batch_id.slice(2)}-1`;   // AR-<배치 날짜>-<배치 번호>-<순번> (D-07)\nconst warn = lines.filter(l => l.warnings.length).map(l => ({ product_id: l.product_id, warnings: l.warnings }));\nconst vs = e.verdict_summary ? { ...e.verdict_summary, recommend: ps.filter(p => p.verdict && p.verdict.verdict === 'recommend').length, review: ps.filter(p => p.verdict && p.verdict.verdict === 'review').length, codes: { ...(e.verdict_summary.codes || {}), ...(vf.size ? { verifier_failed: vf.size } : {}) } } : null;\nconst summary = { verdict: vs, strategy_totals: e.strategy_totals || null, products: ps.length, default_strategy: strat,\n  approval_total: total, approval_lines: lines.length, ai: { status: ex.status || 'skipped', summary: ex.summary || null, notes: Object.keys(ex.notes || {}).length, verifier_failed: [...vf], first_pass: exDetail.first_pass || null, rewritten: (ex.rewritten || []).length, llm_failed: (exDetail.llm_failed || []).length }, engine_execution_id: e.n8n_execution_id || null };\nreturn [{ json: { ok: e.status === 'ok' || e.status === 'partial', engine_status: e.status, batch_id: b.batch_id, as_of: b.as_of, ar_id, strategy: strat, total,\n  rows_json: JSON.stringify(rows), lines_json: JSON.stringify(lines), warn_json: JSON.stringify(warn), summary_json: JSON.stringify(summary), tp_json: JSON.stringify(e.time_pattern || null),\n  products: ps.length, recommend: lines.length } }];\n"
       },
       "name": "저장 준비",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1320,
+        2860,
         -200
       ],
       "id": "72500000-0000-4000-8000-000000000007"
@@ -236,7 +447,7 @@
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
       "position": [
-        1540,
+        3080,
         -200
       ],
       "id": "72500000-0000-4000-8000-000000000008",
@@ -245,7 +456,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "WITH items AS (INSERT INTO batch_item (batch_id, product_id, product_code, product_name, category_id, category_name, product_class, verdict, reason_code,  data_flags, policy_applied, forecast, simulation, profit_table, strategies, default_qty)  SELECT $1::text, r.product_id, r.product_code, r.product_name, r.category_id, r.category_name, r.product_class, r.verdict, r.reason_code,  r.data_flags, r.policy_applied, r.forecast, r.simulation, r.profit_table, r.strategies, r.default_qty  FROM jsonb_to_recordset($2::jsonb) AS r(product_id int, product_code text, product_name text, category_id int, category_name text, product_class text,  verdict text, reason_code text, data_flags jsonb, policy_applied jsonb, forecast jsonb, simulation jsonb, profit_table jsonb, strategies jsonb, default_qty int) RETURNING 1), old_ar AS (UPDATE approval_request SET status = 'superseded' WHERE status = 'open' AND decision IS NULL AND batch_id <> $1::text RETURNING ar_id, batch_id, message_id), old_b AS (UPDATE order_batch SET status = 'superseded', superseded_by = $1::text, updated_at = now() WHERE batch_id IN (SELECT batch_id FROM old_ar) RETURNING batch_id, plan_message_id), ar AS (INSERT INTO approval_request (ar_id, batch_id, seq, created_reason, status, strategy, lines, total_amount, warnings)  SELECT $5::text, $1::text, 1, 'plan', 'open', $6::text, $7::jsonb, $8::numeric, $9::jsonb WHERE $10::boolean RETURNING ar_id), b AS (UPDATE order_batch SET status = 'posted', summary = $3::jsonb, time_pattern = $4::jsonb, updated_at = now() WHERE batch_id = $1::text RETURNING batch_id) SELECT json_build_object('items', (SELECT count(*) FROM items), 'ar', (SELECT ar_id FROM ar), 'posted', (SELECT count(*) FROM b), 'superseded', (SELECT coalesce(json_agg(u), '[]'::json) FROM (SELECT batch_id, plan_message_id, NULL::text AS message_id FROM old_b UNION ALL SELECT batch_id, NULL::text, message_id FROM old_ar WHERE message_id IS NOT NULL) u)) AS x;",
+        "query": "WITH items AS (INSERT INTO batch_item (batch_id, product_id, product_code, product_name, category_id, category_name, product_class, verdict, reason_code,  data_flags, policy_applied, forecast, simulation, profit_table, strategies, default_qty, explanation, verifier)  SELECT $1::text, r.product_id, r.product_code, r.product_name, r.category_id, r.category_name, r.product_class, r.verdict, r.reason_code,  r.data_flags, r.policy_applied, r.forecast, r.simulation, r.profit_table, r.strategies, r.default_qty, r.explanation, r.verifier  FROM jsonb_to_recordset($2::jsonb) AS r(product_id int, product_code text, product_name text, category_id int, category_name text, product_class text,  verdict text, reason_code text, data_flags jsonb, policy_applied jsonb, forecast jsonb, simulation jsonb, profit_table jsonb, strategies jsonb, default_qty int, explanation text, verifier jsonb) RETURNING 1), old_ar AS (UPDATE approval_request SET status = 'superseded' WHERE status = 'open' AND decision IS NULL AND batch_id <> $1::text RETURNING ar_id, batch_id, message_id), old_b AS (UPDATE order_batch SET status = 'superseded', superseded_by = $1::text, updated_at = now() WHERE batch_id IN (SELECT batch_id FROM old_ar) RETURNING batch_id, plan_message_id), ar AS (INSERT INTO approval_request (ar_id, batch_id, seq, created_reason, status, strategy, lines, total_amount, warnings)  SELECT $5::text, $1::text, 1, 'plan', 'open', $6::text, $7::jsonb, $8::numeric, $9::jsonb WHERE $10::boolean RETURNING ar_id), b AS (UPDATE order_batch SET status = 'posted', summary = $3::jsonb, time_pattern = $4::jsonb, updated_at = now() WHERE batch_id = $1::text RETURNING batch_id) SELECT json_build_object('items', (SELECT count(*) FROM items), 'ar', (SELECT ar_id FROM ar), 'posted', (SELECT count(*) FROM b), 'superseded', (SELECT coalesce(json_agg(u), '[]'::json) FROM (SELECT batch_id, plan_message_id, NULL::text AS message_id FROM old_b UNION ALL SELECT batch_id, NULL::text, message_id FROM old_ar WHERE message_id IS NOT NULL) u)) AS x;",
         "options": {
           "queryReplacement": "={{ [ $json.batch_id, $json.rows_json, $json.summary_json, $json.tp_json, $json.ar_id, $json.strategy, $json.lines_json, $json.total, $json.warn_json, $json.recommend > 0 ] }}"
         }
@@ -254,7 +465,7 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
-        1760,
+        3300,
         -300
       ],
       "id": "72500000-0000-4000-8000-000000000009",
@@ -266,13 +477,13 @@
     },
     {
       "parameters": {
-        "jsCode": "// 계획 메시지 — F-015 · SCR-103(디자인 v1): 임베드 [승인 대기] · 요약 · 전략 비교 · 추천 상위 10 · 검토 필요(사유) · 발주 불필요 · footer(REG-023 · 024) · 버튼 2행\n// 숫자는 엔진 결과 그대로. 전략 비교 = 전략 버튼을 누르면 나오는 범위(추천 + 발주 불필요, 검토 필요 제외 — order_strategy 와 같은 규칙)\n// 아직 없는 것: [AI 요약](F-013) · 첨부 CSV · 상세 스레드 · 카테고리별 보기(F-056) · 수량 수정(F-016 ⑦)\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 2행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강). 카테고리별 보기 · 수량 수정은 22 · 26단계에서 추가\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: true })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst s = $('저장 준비').first().json; const saved = ($input.first().json || {}).x || {};\nconst e = $('[TOOL-102] 엔진').first().json; const trig = ($('점검 입력').first().json || {}).trigger_kind === 'schedule' ? '정기 점검' : '수동 점검';\nconst v = e.verdict_summary || {}; const ps = e.products || [];\nconst num = n => Number.isFinite(Number(n)) ? (Math.round(Number(n) * 10) / 10).toLocaleString('ko-KR') : '확인 불가';\nconst REASON = { fresh_no_expiry: '소비기한 정보 없음', slow_in_stock: '저회전 · 재고 있음', missing_required: '필수 항목 조회 실패', fetch_failed: '조회 실패', no_cost: '원가 없음',\n  reverse_margin: '역마진', strategy_order: '전략 순서 이상', default_na: '기본 전략 없음', exception_unknown: '예외 확인 필요', verifier_failed: '설명 검증 실패' };\nconst vd = p => (p.verdict && p.verdict.verdict) || 'review';\nconst T = { cons: {}, bal: {}, aggr: {} };\nfor (const p of ps) { if (!['recommend', 'none'].includes(vd(p))) continue;\n  for (const k of ['cons', 'bal', 'aggr']) { let st = p.strategies && p.strategies[k]; if ((!st || !Number.isFinite(Number(st.q))) && vd(p) === 'recommend') st = p.strategies && p.strategies.bal; if (!st) continue;\n    const t = T[k]; t.amount = (t.amount || 0) + (Number(st.q) > 0 ? Number(st.amount) || 0 : 0); for (const f of ['profit', 'revenue', 'waste', 'unmet']) t[f] = (t[f] || 0) + (Number(st[f]) || 0); } }\nconst L = [`배치 \\`${s.batch_id}\\` · ${trig} · 승인 대기`, '', '**요약**',\n  `추천 **${v.recommend ?? 0}종** · 검토 필요 **${v.review ?? 0}종** · 발주 불필요 **${v.none ?? 0}종**`,\n  `합계(기본 추천 · 정책: ${SN[s.strategy] || s.strategy}) **${won(s.total)}**`, '', '**전략 비교** (버튼을 누르면 적용되는 범위 · 검토 필요 제외)'];\nfor (const k of ['cons', 'bal', 'aggr']) { const t = T[k]; L.push(`${SN[k]}  **${won(t.amount)}** · 기대이익 ${won(t.profit)}`, `└ 예상 매출 ${won(t.revenue)} · 폐기 ${num(t.waste)}개 · 미충족 ${num(t.unmet)}개`); }\nconst rec = ps.filter(p => vd(p) === 'recommend' && p.verdict.order_qty > 0).sort((a, b) => (b.verdict.order_amount || 0) - (a.verdict.order_amount || 0));\nconst q = (p, k) => { const x = p.strategies && p.strategies[k]; return x && Number.isFinite(Number(x.q)) ? x.q : '-'; };\nL.push('', `**추천** (상위 ${Math.min(10, rec.length)}종 · 금액 순${rec.length > 10 ? ` — 외 ${rec.length - 10}종` : ''})`);\nconst base = Date.parse(kstDate(s.as_of).slice(0, 10));   // 기준일(KST) — 품절 시점을 D+n 으로(디자인 SCR-103)\nconst dplus = lab => { if (!lab) return ['확인 불가', false]; const m = /^(\\d{4}-\\d{2}-\\d{2})/.exec(String(lab)); if (!m) return [String(lab), false];\n  const n = Math.round((Date.parse(m[1]) - base) / 864e5); return [`D+${n}`, n <= 1]; };\nif (rec.length) for (const p of rec.slice(0, 10)) { const [so, soon] = dplus(p.future_stock && p.future_stock.stockout_label);\n  L.push(`${p.name} · ${p.category || '-'} · 보수 ${q(p, 'cons')} · 균형 ${q(p, 'bal')} · 공격 ${q(p, 'aggr')} · 예상 수요 ${num(p.optimization && p.optimization.lambda_sum)}개 · 품절 ${so}${soon ? ' (임박)' : ''}`); }\nelse L.push('오늘은 추천 발주가 없습니다.');\nconst rv = ps.filter(p => vd(p) === 'review');\nif (rv.length) { L.push('', `**검토 필요** (사유 포함${rv.length > 5 ? ` — 외 ${rv.length - 5}종` : ''})`);\n  for (const p of rv.slice(0, 5)) L.push(`${p.name} · ${REASON[p.verdict && p.verdict.reason_code] || (p.verdict && p.verdict.reason_code) || '확인 필요'}`); }\nL.push('', '**발주 불필요**', `${v.none ?? 0}종`);\nconst sup = [...new Set((saved.superseded || []).map(x => x.batch_id))];\nif (sup.length) L.push('', `-# 이전 계획 ${sup.join(', ')} 은 이 계획으로 대체되었습니다.`);\nconst embed = { title: `[승인 대기] 발주 계획 · ${kstDate(s.as_of)}`, description: clip(L.join('\\n'), 4000), color: COLOR.info, footer: { text: FOOT_RULE } };\nconst components = s.recommend ? orderButtons(s.ar_id, null) : [];\nreturn [{ json: { payload: { embeds: [embed], components, allowed_mentions: { parse: [] } }, superseded: saved.superseded || [] } }];\n"
+        "jsCode": "// 계획 메시지 — F-015 · SCR-103(디자인 v1): 임베드 [승인 대기] · 요약 · 전략 비교 · 추천 상위 10 · 검토 필요(사유) · 발주 불필요 · footer(REG-023 · 024) · 버튼 2행\n// 숫자는 엔진 결과 그대로. 전략 비교 = 전략 버튼을 누르면 나오는 범위(추천 + 발주 불필요, 검토 필요 제외 — order_strategy 와 같은 규칙)\n// [AI 요약](F-013 · F-014 통과분만) — AI 문장이 있을 때만 footer 에 'AI 설명은 참고용' 고지(F-040 · REG-020 · 023). 아직 없는 것: 첨부 CSV · 상세 스레드 · 카테고리별 보기(F-056) · 수량 수정(F-016 ⑦)\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 3행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강) · 3행 카테고리별 보기(F-056, 회색 — 처리된 계획도 보기는 된다). 수량 수정(F-016 ⑦, 회색 — 처리되면 끈다)\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] },\n  { type: 1, components: [{ type: 2, style: 2, label: '카테고리별 보기', custom_id: `act:cat:${ar_id}` },\n                          { type: 2, style: 2, label: '수량 수정', custom_id: `act:catpick:${ar_id}`, disabled: off }] }];\n// 상태가 바뀌면 버튼을 모두 끈다 — 카테고리별 보기(act:cat)만 남긴다(처리된 계획도 보기만 된다, F-056 예외 처리. 대체된 계획은 누르면 안내)\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: !String(c.custom_id || '').startsWith('act:cat:') })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst s = $('저장 준비').first().json; const saved = ($input.first().json || {}).x || {};\nconst e = $('[TOOL-102] 엔진').first().json; const trig = ($('점검 입력').first().json || {}).trigger_kind === 'schedule' ? '정기 점검' : '수동 점검';\nconst sumj = JSON.parse(s.summary_json || '{}'); const ai = sumj.ai || {}; const v = sumj.verdict || e.verdict_summary || {};\nconst vfs = new Set((ai.verifier_failed || []).map(Number));\nconst ps = (e.products || []).map(p => vfs.has(p.product_id) ? { ...p, verdict: { ...(p.verdict || {}), verdict: 'review', reason_code: 'verifier_failed', order_qty: null, order_amount: null } } : p);\nconst num = n => Number.isFinite(Number(n)) ? (Math.round(Number(n) * 10) / 10).toLocaleString('ko-KR') : '확인 불가';\nconst REASON = { fresh_no_expiry: '소비기한 정보 없음', slow_in_stock: '저회전 · 재고 있음', missing_required: '필수 항목 조회 실패', fetch_failed: '조회 실패', no_cost: '원가 없음',\n  reverse_margin: '역마진', strategy_order: '전략 순서 이상', default_na: '기본 전략 없음', exception_unknown: '예외 확인 필요', verifier_failed: '설명 검증 실패' };\nconst vd = p => (p.verdict && p.verdict.verdict) || 'review';\nconst T = { cons: {}, bal: {}, aggr: {} };\nfor (const p of ps) { if (!['recommend', 'none'].includes(vd(p))) continue;\n  for (const k of ['cons', 'bal', 'aggr']) { let st = p.strategies && p.strategies[k]; if ((!st || !Number.isFinite(Number(st.q))) && vd(p) === 'recommend') st = p.strategies && p.strategies.bal; if (!st) continue;\n    const t = T[k]; t.amount = (t.amount || 0) + (Number(st.q) > 0 ? Number(st.amount) || 0 : 0); for (const f of ['profit', 'revenue', 'waste', 'unmet']) t[f] = (t[f] || 0) + (Number(st[f]) || 0); } }\nconst L = [`배치 \\`${s.batch_id}\\` · ${trig} · 승인 대기`, '', '**요약**',\n  `추천 **${v.recommend ?? 0}종** · 검토 필요 **${v.review ?? 0}종** · 발주 불필요 **${v.none ?? 0}종**`,\n  `합계(기본 추천 · 정책: ${SN[s.strategy] || s.strategy}) **${won(s.total)}**`,\n  ...(ai.summary ? [`**[AI 요약]** ${ai.summary}`] : ai.status === 'failed' ? ['-# AI 설명 생성 실패 — 계산 근거만 게시합니다'] : ai.status === 'off' ? ['-# AI 설명 꺼짐(킬 스위치) — 계산 근거만 게시합니다'] : []),\n  ...(ai.verifier_failed && ai.verifier_failed.length ? [`-# 설명 검증 실패 ${ai.verifier_failed.length}종은 검토 필요로 옮겼습니다`] : []), '', '**전략 비교** (버튼을 누르면 적용되는 범위 · 검토 필요 제외)'];\nfor (const k of ['cons', 'bal', 'aggr']) { const t = T[k]; L.push(`${SN[k]}  **${won(t.amount)}** · 기대이익 ${won(t.profit)}`, `└ 예상 매출 ${won(t.revenue)} · 폐기 ${num(t.waste)}개 · 미충족 ${num(t.unmet)}개`); }\nconst rec = ps.filter(p => vd(p) === 'recommend' && p.verdict.order_qty > 0).sort((a, b) => (b.verdict.order_amount || 0) - (a.verdict.order_amount || 0));\nconst q = (p, k) => { const x = p.strategies && p.strategies[k]; return x && Number.isFinite(Number(x.q)) ? x.q : '-'; };\nL.push('', `**추천** (상위 ${Math.min(10, rec.length)}종 · 금액 순${rec.length > 10 ? ` — 외 ${rec.length - 10}종` : ''})`);\nconst base = Date.parse(kstDate(s.as_of).slice(0, 10));   // 기준일(KST) — 품절 시점을 D+n 으로(디자인 SCR-103)\nconst dplus = lab => { if (!lab) return ['확인 불가', false]; const m = /^(\\d{4}-\\d{2}-\\d{2})/.exec(String(lab)); if (!m) return [String(lab), false];\n  const n = Math.round((Date.parse(m[1]) - base) / 864e5); return [`D+${n}`, n <= 1]; };\nif (rec.length) for (const p of rec.slice(0, 10)) { const [so, soon] = dplus(p.future_stock && p.future_stock.stockout_label);\n  L.push(`${p.name} · ${p.category || '-'} · 보수 ${q(p, 'cons')} · 균형 ${q(p, 'bal')} · 공격 ${q(p, 'aggr')} · 예상 수요 ${num(p.optimization && p.optimization.lambda_sum)}개 · 품절 ${so}${soon ? ' (임박)' : ''}`); }\nelse L.push('오늘은 추천 발주가 없습니다.');\nconst rv = ps.filter(p => vd(p) === 'review');\nif (rv.length) { L.push('', `**검토 필요** (사유 포함${rv.length > 5 ? ` — 외 ${rv.length - 5}종` : ''})`);\n  for (const p of rv.slice(0, 5)) L.push(`${p.name} · ${REASON[p.verdict && p.verdict.reason_code] || (p.verdict && p.verdict.reason_code) || '확인 필요'}`); }\nL.push('', '**발주 불필요**', `${v.none ?? 0}종`);\nconst sup = [...new Set((saved.superseded || []).map(x => x.batch_id))];\nif (sup.length) L.push('', `-# 이전 계획 ${sup.join(', ')} 은 이 계획으로 대체되었습니다.`);\nconst embed = { title: `[승인 대기] 발주 계획 · ${kstDate(s.as_of)}`, description: clip(L.join('\\n'), 4000), color: COLOR.info, footer: { text: (ai.summary || ai.notes ? 'AI 설명은 참고용입니다. ' : '') + FOOT_RULE } };\nconst components = s.recommend ? orderButtons(s.ar_id, null) : [];\nreturn [{ json: { payload: { embeds: [embed], components, allowed_mentions: { parse: [] } }, superseded: saved.superseded || [] } }];\n"
       },
       "name": "계획 메시지",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1980,
+        3520,
         -300
       ],
       "id": "72500000-0000-4000-8000-000000000010"
@@ -289,7 +500,7 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
-        1760,
+        3300,
         100
       ],
       "id": "72500000-0000-4000-8000-000000000012",
@@ -307,7 +518,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2200,
+        3740,
         0
       ],
       "id": "72500000-0000-4000-8000-000000000011"
@@ -387,9 +598,144 @@
       "main": [
         [
           {
+            "node": "설명 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "설명 준비": {
+      "main": [
+        [
+          {
+            "node": "설명 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "설명 가르기": {
+      "main": [
+        [
+          {
+            "node": "[N-26] AI 설명",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "설명 확정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-26] AI 설명": {
+      "main": [
+        [
+          {
+            "node": "[N-27] 설명 검증",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-27] 설명 검증": {
+      "main": [
+        [
+          {
+            "node": "재작성 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "재작성 가르기": {
+      "main": [
+        [
+          {
+            "node": "[N-26] 재작성",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "설명 확정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-26] 재작성": {
+      "main": [
+        [
+          {
+            "node": "설명 확정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "설명 확정": {
+      "main": [
+        [
+          {
             "node": "저장 준비",
             "type": "main",
             "index": 0
+          }
+        ]
+      ]
+    },
+    "주 모델 ([N-26] AI 설명)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "[N-26] AI 설명",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 모델 ([N-26] AI 설명)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "[N-26] AI 설명",
+            "type": "ai_languageModel",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "주 모델 ([N-26] 재작성)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "[N-26] 재작성",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 모델 ([N-26] 재작성)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "[N-26] 재작성",
+            "type": "ai_languageModel",
+            "index": 1
           }
         ]
       ]
@@ -459,6 +805,6 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "executionTimeout": 300
+    "executionTimeout": 600
   }
 }

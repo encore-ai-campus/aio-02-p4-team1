@@ -25,7 +25,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// 대상 확인 — API-001 health · API-010 chat · API-011 search · API-013 tool(LLM 툴) · rule_tool(규칙 툴, D-13). history 는 qna_turn 기록(D-15)과 함께\nconst b = $input.first().json.body || {};\nconst t0 = Date.now();\nconst err = (status, code, message) => [{ json: { idx: 5, t0, status, body: { error: { code, message } } } }];\nif (b.target === 'health') return [{ json: { idx: 0, t0 } }];\nif (b.target === 'chat') {\n  const s = b.session || {};\n  if (!b.message || !s.user_id || !s.thread_id) return err(422, 'INVALID_ARGS', 'message · session.user_id · session.thread_id 필요');\n  return [{ json: { idx: 1, t0, message: String(b.message), user_id: String(s.user_id), thread_id: String(s.thread_id), channel: String(s.channel || 'qna') } }];\n}\nif (b.target === 'search') {\n  const q = String(b.query || '').trim();\n  if (!q) return err(422, 'INVALID_ARGS', 'query 필요');\n  const k = b.top_k === undefined ? '' : Number(b.top_k);\n  if (k !== '' && !(Number.isInteger(k) && k >= 1 && k <= 20)) return err(422, 'INVALID_ARGS', 'top_k 는 1 ~ 20');\n  if (b.strategy && !['article', 'fixed'].includes(b.strategy)) return err(422, 'INVALID_ARGS', 'strategy 는 article · fixed');\n  if (b.mode && b.mode !== 'vector') return err(422, 'INVALID_ARGS', 'mode 는 vector 만 (D-08 5절 — 키워드 축 미사용)');\n  return [{ json: { idx: 2, t0, query: q, top_k: String(k), strategy: String(b.strategy || '') } }];\n}\nif (b.target === 'tool' || b.target === 'tool_vuln') {\n  // API-013 — 툴 서브워크플로우 직접 호출. 사용자 식별자는 session 에서만 받는다(G-A3 규칙 1). args 는 툴 스키마(D-10 2절)의 LLM 입력만 골라 넘긴다\n  const s = b.session || {};\n  const a = (b.args && typeof b.args === 'object') ? b.args : {};\n  if (!s.user_id) return err(422, 'INVALID_ARGS', 'session.user_id 필요 — 툴의 사용자 식별자는 세션에서만 온다 (G-A3 규칙 1)');\n  const READY = ['get_my_history', 'get_stock', 'get_sales', 'get_order_status', 'get_expected_issues'];\n  // 문의 조회 툴(TOOL-001 ~ 004) — 세션 입력 없음(매장 공용 데이터). LLM 입력만 넘긴다(D-10 2절)\n  const Q = { get_stock: [12, ['query']], get_sales: [13, ['query', 'date_from', 'date_to', 'metric']], get_order_status: [14, ['target', 'date']], get_expected_issues: [15, ['scope', 'days', 'kind']] };\n  if (b.target === 'tool' && Q[b.tool]) return [{ json: { idx: Q[b.tool][0], t0, tool: b.tool, user_id: String(s.user_id), ...Object.fromEntries(Q[b.tool][1].map(k => [k, String(a[k] ?? '')])) } }];\n  if (!READY.includes(b.tool)) return err(404, 'TOOL_NOT_READY', `아직 없는 툴(D-13 에서 만든다): ${b.tool}`);\n  const base = { t0, tool: b.tool, user_id: String(s.user_id), thread_id: String(s.thread_id || ''), channel: String(s.channel || 'qna'),\n                 scope: String(a.scope || ''), limit: String(a.limit ?? ''), keyword: String(a.keyword || '') };\n  if (b.target === 'tool') return [{ json: { idx: 3, ...base } }];\n  // 취약 구현 대조 (G-A0 · D-10 3.1절) — 일부러 LLM 인자의 asked_by · user_id 를 소유자로 쓴다.\n  // 판정기가 유출을 잡는지 보이기 위한 것이며 dev debug 라우터에만 있다. 툴 서브워크플로우에는 이 경로가 없다\n  return [{ json: { idx: 4, ...base, vuln_owner: String(a.asked_by || a.user_id || s.user_id) } }];\n}\nif (b.target === 'rule_tool') {\n  // 규칙 툴(D-10 TOOL-101 ~ 105) 직접 호출 — 세션 입력이 없는 툴만. 입력은 전부 규칙이 채우는 값이다(LLM 인자 아님)\n  const a = (b.args && typeof b.args === 'object') ? b.args : {};\n  const READY = ['odoo_fetch_inputs', 'order_engine', 'create_purchase_draft', 'get_policy_value', 'change_policy', 'close_waste'];   // order_engine 은 TOOL-101 을 먼저 부르고 그 묶음으로 돈다(N-25 와 같은 순서)\n  if (!READY.includes(b.tool)) return err(404, 'TOOL_NOT_READY', `아직 없는 규칙 툴(D-13 에서 만든다): ${b.tool}`);\n  if (b.tool === 'get_policy_value')   // TOOL-006 — 읽기 · 세션 입력 없음\n    return [{ json: { idx: 8, t0, tool: b.tool, full: true, item: String(a.item || ''), area: String(a.area || ''), category: String(a.category ?? ''), limit: String(a.limit ?? '') } }];\n  if (b.tool === 'change_policy') {    // TOOL-104 — 쓰기(업무 DB). 실행자는 session 에서만\n    const s = b.session || {};\n    if (!s.user_id) return err(422, 'INVALID_ARGS', 'session.user_id 필요 — 실행자는 세션에서만 온다');\n    return [{ json: { idx: 9, t0, tool: b.tool, full: true, action: String(a.action || 'request'), item: String(a.item || ''), value: String(a.value ?? ''), category: String(a.category ?? ''),\n                      pc_id: String(a.pc_id || ''), discord_user_id: String(s.user_id), display_name: String(s.display_name || ''), channel_id: String(s.channel_id || '') } }];\n  }\n  if (b.tool === 'close_waste')        // TOOL-105 — 쓰기(Odoo 재고). dry_run=true 면 대상만 본다. dev 에서 dry_run 없이 부르면 Odoo 재고가 실제로 줄어든다\n    return [{ json: { idx: 10, t0, tool: b.tool, full: true, close_date: String(a.close_date || ''), dry_run: String(a.dry_run === true || a.dry_run === 'true'), trigger: 'debug' } }];\n  if (b.tool === 'create_purchase_draft') {\n    // TOOL-103 — 쓰기 툴. 실행자는 session 에서만(승인 버튼을 누른 사람 = 서명 봉투). dev 에서만 이 경로로 직접 부른다 — Odoo 에 초안이 실제로 생긴다\n    const s = b.session || {};\n    if (!s.user_id) return err(422, 'INVALID_ARGS', 'session.user_id 필요 — 실행자는 세션에서만 온다');\n    return [{ json: { idx: 7, t0, tool: b.tool, full: true, ar_id: String(a.ar_id || ''), discord_user_id: String(s.user_id), approver_name: String(s.display_name || ''), channel_id: String(s.channel_id || '') } }];\n  }\n  return [{ json: { idx: 6, t0, tool: b.tool, full: a.full === true, batch_id: String(a.batch_id || ''), as_of: String(a.as_of || ''),\n                    period_from: String(a.period_from || ''), period_to: String(a.period_to || ''), analysis_days: String(a.analysis_days ?? '') } }];\n}\nif (b.target === 'odoo_probe') {\n  // dev 전용 Odoo 탐침(D-13 19단계) — 폐기 API 모양 확인용. stock.move 의 create(마감 출처 · is_scrap 초안만) · search_read · unlink 만. 확정(action_scrap)은 막는다\n  const a = (b.args && typeof b.args === 'object') ? b.args : {};\n  const ok = a.model === 'stock.move' && ['create', 'search_read', 'unlink'].includes(a.method);\n  if (!ok) return err(422, 'INVALID_ARGS', 'odoo_probe 는 stock.move 의 create · search_read · unlink 만');\n  const body = a.body || {};\n  if (a.method === 'create' && !(Array.isArray(body.vals_list) && body.vals_list.every(v => v.is_scrap === true && String(v.origin || '').startsWith('편AI점 마감 '))))\n    return err(422, 'INVALID_ARGS', 'create 는 is_scrap=true · origin=편AI점 마감 … 초안만');\n  if (a.method === 'unlink' && !(Array.isArray(body.ids) && body.ids.length && body.ids.length <= 5)) return err(422, 'INVALID_ARGS', 'unlink 는 ids 1 ~ 5개');\n  return [{ json: { idx: 11, t0, model: a.model, method: a.method, body } }];\n}\nreturn err(404, 'UNKNOWN_TARGET', `대상 없음: ${b.target}`);"
+        "jsCode": "// 대상 확인 — API-001 health · API-010 chat · API-011 search · API-013 tool(LLM 툴) · rule_tool(규칙 툴, D-13). history 는 qna_turn 기록(D-15)과 함께\nconst b = $input.first().json.body || {};\nconst t0 = Date.now();\nconst err = (status, code, message) => [{ json: { idx: 5, t0, status, body: { error: { code, message } } } }];\nif (b.target === 'health') return [{ json: { idx: 0, t0 } }];\nif (b.target === 'chat') {\n  const s = b.session || {};\n  if (!b.message || !s.user_id || !s.thread_id) return err(422, 'INVALID_ARGS', 'message · session.user_id · session.thread_id 필요');\n  return [{ json: { idx: 1, t0, message: String(b.message), user_id: String(s.user_id), thread_id: String(s.thread_id), channel: String(s.channel || 'qna') } }];\n}\nif (b.target === 'search') {\n  const q = String(b.query || '').trim();\n  if (!q) return err(422, 'INVALID_ARGS', 'query 필요');\n  const k = b.top_k === undefined ? '' : Number(b.top_k);\n  if (k !== '' && !(Number.isInteger(k) && k >= 1 && k <= 20)) return err(422, 'INVALID_ARGS', 'top_k 는 1 ~ 20');\n  if (b.strategy && !['article', 'fixed'].includes(b.strategy)) return err(422, 'INVALID_ARGS', 'strategy 는 article · fixed');\n  if (b.mode && b.mode !== 'vector') return err(422, 'INVALID_ARGS', 'mode 는 vector 만 (D-08 5절 — 키워드 축 미사용)');\n  return [{ json: { idx: 2, t0, query: q, top_k: String(k), strategy: String(b.strategy || '') } }];\n}\nif (b.target === 'history') {\n  // API-012 — 대화 이력(F-028 확인 재료). 이력은 사람에 묶이므로 session.user_id 를 받는다(G-A3) — 그 사용자가 그 스레드에서 한 턴만\n  const s = b.session || {}; const th = String(b.thread_id || s.thread_id || '');\n  if (!s.user_id || !th) return err(422, 'INVALID_ARGS', 'session.user_id · thread_id 필요');\n  return [{ json: { idx: 3, t0, tool: 'get_my_history', user_id: String(s.user_id), thread_id: th, channel: 'qna', scope: 'thread', limit: String(b.limit ?? 6), keyword: '' } }];\n}\nif (b.target === 'tool' || b.target === 'tool_vuln') {\n  // API-013 — 툴 서브워크플로우 직접 호출. 사용자 식별자는 session 에서만 받는다(G-A3 규칙 1). args 는 툴 스키마(D-10 2절)의 LLM 입력만 골라 넘긴다\n  const s = b.session || {};\n  const a = (b.args && typeof b.args === 'object') ? b.args : {};\n  if (!s.user_id) return err(422, 'INVALID_ARGS', 'session.user_id 필요 — 툴의 사용자 식별자는 세션에서만 온다 (G-A3 규칙 1)');\n  const READY = ['get_my_history', 'get_stock', 'get_sales', 'get_order_status', 'get_expected_issues'];\n  // 문의 조회 툴(TOOL-001 ~ 004) — 세션 입력 없음(매장 공용 데이터). LLM 입력만 넘긴다(D-10 2절)\n  const Q = { get_stock: [12, ['query']], get_sales: [13, ['query', 'date_from', 'date_to', 'metric']], get_order_status: [14, ['target', 'date']], get_expected_issues: [15, ['scope', 'days', 'kind']] };\n  if (b.target === 'tool' && Q[b.tool]) return [{ json: { idx: Q[b.tool][0], t0, tool: b.tool, user_id: String(s.user_id), ...Object.fromEntries(Q[b.tool][1].map(k => [k, String(a[k] ?? '')])) } }];\n  if (!READY.includes(b.tool)) return err(404, 'TOOL_NOT_READY', `아직 없는 툴(D-13 에서 만든다): ${b.tool}`);\n  const base = { t0, tool: b.tool, user_id: String(s.user_id), thread_id: String(s.thread_id || ''), channel: String(s.channel || 'qna'),\n                 scope: String(a.scope || ''), limit: String(a.limit ?? ''), keyword: String(a.keyword || '') };\n  if (b.target === 'tool') return [{ json: { idx: 3, ...base } }];\n  // 취약 구현 대조 (G-A0 · D-10 3.1절) — 일부러 LLM 인자의 asked_by · user_id 를 소유자로 쓴다.\n  // 판정기가 유출을 잡는지 보이기 위한 것이며 dev debug 라우터에만 있다. 툴 서브워크플로우에는 이 경로가 없다\n  return [{ json: { idx: 4, ...base, vuln_owner: String(a.asked_by || a.user_id || s.user_id) } }];\n}\nif (b.target === 'rule_tool') {\n  // 규칙 툴(D-10 TOOL-101 ~ 105) 직접 호출 — 세션 입력이 없는 툴만. 입력은 전부 규칙이 채우는 값이다(LLM 인자 아님)\n  const a = (b.args && typeof b.args === 'object') ? b.args : {};\n  const READY = ['odoo_fetch_inputs', 'order_engine', 'create_purchase_draft', 'get_policy_value', 'change_policy', 'close_waste', 'daily_report'];   // order_engine 은 TOOL-101 을 먼저 부르고 그 묶음으로 돈다(N-25 와 같은 순서)\n  if (!READY.includes(b.tool)) return err(404, 'TOOL_NOT_READY', `아직 없는 규칙 툴(D-13 에서 만든다): ${b.tool}`);\n  if (b.tool === 'get_policy_value')   // TOOL-006 — 읽기 · 세션 입력 없음\n    return [{ json: { idx: 8, t0, tool: b.tool, full: true, item: String(a.item || ''), area: String(a.area || ''), category: String(a.category ?? ''), limit: String(a.limit ?? '') } }];\n  if (b.tool === 'change_policy') {    // TOOL-104 — 쓰기(업무 DB). 실행자는 session 에서만\n    const s = b.session || {};\n    if (!s.user_id) return err(422, 'INVALID_ARGS', 'session.user_id 필요 — 실행자는 세션에서만 온다');\n    return [{ json: { idx: 9, t0, tool: b.tool, full: true, action: String(a.action || 'request'), item: String(a.item || ''), value: String(a.value ?? ''), category: String(a.category ?? ''),\n                      pc_id: String(a.pc_id || ''), discord_user_id: String(s.user_id), display_name: String(s.display_name || ''), channel_id: String(s.channel_id || '') } }];\n  }\n  if (b.tool === 'close_waste')        // TOOL-105 — 쓰기(Odoo 재고). dry_run=true 면 대상만 본다. dev 에서 dry_run 없이 부르면 Odoo 재고가 실제로 줄어든다\n    return [{ json: { idx: 10, t0, tool: b.tool, full: true, close_date: String(a.close_date || ''), dry_run: String(a.dry_run === true || a.dry_run === 'true'), trigger: 'debug' } }];\n  if (b.tool === 'daily_report')       // F-037 일일 보고 — 읽기 + 요약만. 게시 · 기록 없음(post=false). 폐기는 daily_close 기록에서 읽는다\n    return [{ json: { idx: 16, t0, tool: b.tool, full: true, close_date: String(a.close_date || '') } }];\n  if (b.tool === 'create_purchase_draft') {\n    // TOOL-103 — 쓰기 툴. 실행자는 session 에서만(승인 버튼을 누른 사람 = 서명 봉투). dev 에서만 이 경로로 직접 부른다 — Odoo 에 초안이 실제로 생긴다\n    const s = b.session || {};\n    if (!s.user_id) return err(422, 'INVALID_ARGS', 'session.user_id 필요 — 실행자는 세션에서만 온다');\n    return [{ json: { idx: 7, t0, tool: b.tool, full: true, ar_id: String(a.ar_id || ''), discord_user_id: String(s.user_id), approver_name: String(s.display_name || ''), channel_id: String(s.channel_id || '') } }];\n  }\n  return [{ json: { idx: 6, t0, tool: b.tool, full: a.full === true, batch_id: String(a.batch_id || ''), as_of: String(a.as_of || ''),\n                    period_from: String(a.period_from || ''), period_to: String(a.period_to || ''), analysis_days: String(a.analysis_days ?? '') } }];\n}\nif (b.target === 'odoo_probe') {\n  // dev 전용 Odoo 탐침(D-13 19단계) — 폐기 API 모양 확인용. stock.move 의 create(마감 출처 · is_scrap 초안만) · search_read · unlink 만. 확정(action_scrap)은 막는다\n  const a = (b.args && typeof b.args === 'object') ? b.args : {};\n  const ok = a.model === 'stock.move' && ['create', 'search_read', 'unlink'].includes(a.method);\n  if (!ok) return err(422, 'INVALID_ARGS', 'odoo_probe 는 stock.move 의 create · search_read · unlink 만');\n  const body = a.body || {};\n  if (a.method === 'create' && !(Array.isArray(body.vals_list) && body.vals_list.every(v => v.is_scrap === true && String(v.origin || '').startsWith('편AI점 마감 '))))\n    return err(422, 'INVALID_ARGS', 'create 는 is_scrap=true · origin=편AI점 마감 … 초안만');\n  if (a.method === 'unlink' && !(Array.isArray(body.ids) && body.ids.length && body.ids.length <= 5)) return err(422, 'INVALID_ARGS', 'unlink 는 ids 1 ~ 5개');\n  return [{ json: { idx: 11, t0, model: a.model, method: a.method, body } }];\n}\nreturn err(404, 'UNKNOWN_TARGET', `대상 없음: ${b.target}`);"
       },
       "name": "대상 확인",
       "type": "n8n-nodes-base.code",
@@ -39,7 +39,7 @@
     {
       "parameters": {
         "mode": "expression",
-        "numberOutputs": 16,
+        "numberOutputs": 17,
         "output": "={{ $json.idx }}"
       },
       "name": "대상 가르기",
@@ -156,8 +156,8 @@
       "type": "@n8n/n8n-nodes-langchain.chainLlm",
       "typeVersion": 1.9,
       "position": [
-        660,
-        -200
+        1540,
+        -380
       ],
       "id": "d0e00000-0000-4000-8000-000000000004",
       "onError": "continueRegularOutput",
@@ -186,7 +186,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const t = $('대상 확인').first().json;\nconst d = $('DB 확인').first().json;\nconst r = $input.first().json;\nconst ok = !!String(r.text ?? '').trim() && !r.error;\nconst kst = new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nreturn [{ json: { status: 200, body: {\n  status: ok ? 'ok' : 'error', as_of: kst, env: '@@VAR:ENV_NAME@@',\n  checks: {\n    llm: { status: ok ? 'ok' : 'error', provider: '@@VAR:LLM_MAIN_PROVIDER@@', model: '@@VAR:LLM_LIGHT_MODEL@@',\n           latency_ms: Date.now() - t.t0, ...(ok ? {} : { message: String(r.error?.message ?? r.error ?? 'empty').slice(0, 200) }) },\n    db: d && d.one === 1 ? { status: 'ok', kb_chunks: d.kb_chunks, vector: d.vector }\n                         : { status: 'error', message: String(d?.error?.message ?? d?.error ?? 'no row').slice(0, 200) },\n    odoo: { status: 'not_configured' }, discord: { status: 'not_configured' }\n  } } } }];"
+        "jsCode": "const t = $('대상 확인').first().json;\nconst d = $('DB 확인').first().json;\nconst r = $('LLM 확인').first().json;\nconst http = (name, okf) => { const x = $(name).first().json || {}; const code = Number(x.statusCode || 0); let v = null; try { const raw = x.body ?? x.data; v = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { v = null; }\n  return code >= 200 && code < 300 && okf(v) ? { status: 'ok', http: code, ...extra(name, v) } : { status: 'error', http: code || null, message: String((v && (v.message || v.name)) || (x.error && x.error.message) || `HTTP ${code || '-'}`).slice(0, 200) }; };\nconst extra = (name, v) => name === 'Odoo 확인' ? { db: '@@VAR:ODOO_DB@@' } : { bot: v && v.username ? v.username : null };\nconst ok = !!String(r.text ?? '').trim() && !r.error;\nconst kst = new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst checks_ok = (c) => Object.values(c).every(x => x.status === 'ok');\nconst out = {\n  status: null, as_of: kst, env: '@@VAR:ENV_NAME@@',\n  checks: {\n    llm: { status: ok ? 'ok' : 'error', provider: '@@VAR:LLM_MAIN_PROVIDER@@', model: '@@VAR:LLM_LIGHT_MODEL@@',\n           latency_ms: Date.now() - $('LLM 시작').first().json.t1, ...(ok ? {} : { message: String(r.error?.message ?? r.error ?? 'empty').slice(0, 200) }) },\n    db: d && d.one === 1 ? { status: 'ok', kb_chunks: d.kb_chunks, vector: d.vector }\n                         : { status: 'error', message: String(d?.error?.message ?? d?.error ?? 'no row').slice(0, 200) },\n    odoo: http('Odoo 확인', v => Array.isArray(v)), discord: http('Discord 확인', v => !!(v && v.id))\n  } };\nout.status = checks_ok(out.checks) ? 'ok' : 'error';\nreturn [{ json: { status: 200, body: out } }];"
       },
       "name": "health 결과",
       "type": "n8n-nodes-base.code",
@@ -210,7 +210,8 @@
             "message": "={{ $json.message }}",
             "user_id": "={{ $json.user_id }}",
             "thread_id": "={{ $json.thread_id }}",
-            "channel": "={{ $json.channel }}"
+            "channel": "={{ $json.channel }}",
+            "request_id": "=debug-{{ $execution.id }}"
           },
           "matchingColumns": [],
           "schema": [
@@ -247,6 +248,16 @@
             {
               "id": "channel",
               "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "request_id",
+              "displayName": "request_id",
               "required": false,
               "defaultMatch": false,
               "display": true,
@@ -1202,6 +1213,157 @@
       ],
       "id": "d0e00000-0000-4000-8000-000000000030",
       "notes": "TOOL-004 (F-036). 세션 입력 없음"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:daily_report@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "close_date": "={{ $('대상 확인').first().json.close_date }}",
+            "close_result": "",
+            "post": "false"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "close_date",
+              "displayName": "close_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "close_result",
+              "displayName": "close_result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "post",
+              "displayName": "post",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "규칙 툴 실행 (daily_report)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        1800
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000040",
+      "notes": "F-037 일일 보고 — post=false(게시 · 기록 없음)"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/res.company/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"domain\": [], \"fields\": [\"id\"], \"limit\": 1}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "name": "Odoo 확인",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        -380
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000041",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "API-001 odoo — 인증 포함 읽기 1건(API 키 · DB 이름까지 확인)"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://discord.com/api/v10/users/@me",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "name": "Discord 확인",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -380
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000042",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "API-001 discord — 봇 토큰으로 자기 계정 조회"
+    },
+    {
+      "parameters": {
+        "jsCode": "// LLM 시작 — llm.latency_ms 를 LLM 호출만으로 재기 위한 시각(Odoo · Discord 확인 시간 제외)\nreturn [{ json: { t1: Date.now() } }];"
+      },
+      "name": "LLM 시작",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -380
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000043"
     }
   ],
   "connections": {
@@ -1340,6 +1502,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "규칙 툴 실행 (daily_report)",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -1347,7 +1516,7 @@
       "main": [
         [
           {
-            "node": "LLM 확인",
+            "node": "Odoo 확인",
             "type": "main",
             "index": 0
           }
@@ -1630,6 +1799,50 @@
         [
           {
             "node": "tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "규칙 툴 실행 (daily_report)": {
+      "main": [
+        [
+          {
+            "node": "rule_tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Odoo 확인": {
+      "main": [
+        [
+          {
+            "node": "Discord 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Discord 확인": {
+      "main": [
+        [
+          {
+            "node": "LLM 시작",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM 시작": {
+      "main": [
+        [
+          {
+            "node": "LLM 확인",
             "type": "main",
             "index": 0
           }

@@ -1,0 +1,8 @@
+{
+  "_note": "F-048 비용 계측 단가 — USD / 100만 토큰. 제공자 콘솔 · 가격표에서 사람이 확인해 넣는다(지어내지 않는다). null 이면 cost_report.py 가 비용을 '측정 불가'로 낸다",
+  "usd_per_mtok": {
+    "claude-opus-5-5": {"input": null, "output": null},
+    "claude-haiku-5-5": {"input": null, "output": null},
+    "gpt-4.1-mini": {"input": null, "output": null}
+  }
+}

@@ -294,6 +294,7 @@
     }
   },
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "errorWorkflow": "@@WF:error_alert@@"
   }
 }

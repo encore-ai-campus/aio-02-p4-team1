@@ -25,7 +25,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// [N-22] 봉투 · 채널 확인 — 단일 진입 뒤 공통 검사(D-12 4절): 봉투 형식 · 발주 채널(F-046) · 흐름 판정. LLM 없음\n// 흐름: /발주점검 → order_check · 버튼 act:approve|reject:<AR> → approval · act:strat:<AR>:<전략> → strategy(F-016) · 그 밖의 명령(/정책 · /근거 등) → 아직 이 진입에 연결 전(unsupported)\n// 아직 없는 공통 검사(D-15 에서 더한다): 멱등(request_id) · 킬 스위치\nconst ORDER = '@@VAR:ORDER_CHANNEL_ID@@';   // 비어 있으면 채널을 가리지 않는다\nconst b = $input.first().json.body || {};\nconst bad = (m) => [{ json: { ok: false, http_status: 400, action: 'ignore', response: { error: { code: 'BAD_ENVELOPE', message: m } } } }];\nif (b.v !== 1) return bad('v 가 1 이 아니다');\nfor (const k of ['request_id', 'kind', 'name', 'guild_id', 'channel_id', 'received_at']) if (b[k] === undefined || b[k] === null || b[k] === '') return bad(`${k} 누락`);\nif (!b.user || !b.user.id) return bad('user.id 누락');\nconst inOrder = !ORDER || b.channel_id === ORDER || b.parent_channel_id === ORDER;\nlet action = 'ignore', ar_id = null, act = null, notice = null;\nconst m = /^act:(approve|reject):(AR-[0-9A-Za-z-]+)$/.exec(String(b.name));\nconst ms = /^act:strat:(AR-[0-9A-Za-z-]+):(cons|bal|aggr)$/.exec(String(b.name));\nif (b.kind === 'command' && b.name === '발주점검') action = inOrder ? 'order_check' : 'notice';\nelse if (b.kind === 'component' && m) { action = inOrder ? 'approval' : 'notice'; act = m[1]; ar_id = m[2]; }\nelse if (b.kind === 'component' && ms) { action = inOrder ? 'strategy' : 'notice'; act = ms[2]; ar_id = ms[1]; }\nelse if (b.kind === 'command' || b.kind === 'component') { action = 'notice'; notice = '아직 준비 중인 기능입니다.'; }\nif (action === 'notice' && !notice) notice = '이 기능은 #발주 채널에서 씁니다.';\nif (['order_check', 'approval', 'strategy', 'notice'].includes(action) && !(b.interaction && b.interaction.token)) return bad('interaction 누락');\nreturn [{ json: { ok: true, http_status: 202, action, notice, ar_id, act, response: { accepted: true, request_id: b.request_id, flow: action },\n  request_id: b.request_id, kind: b.kind, user_id: String(b.user.id), display_name: String(b.user.display_name || ''), can_approve: b.can_approve === true,\n  channel_id: b.channel_id, order_channel: ORDER || b.channel_id, message_id: b.message_id || null,\n  app_id: b.interaction ? b.interaction.application_id : null, itoken: b.interaction ? b.interaction.token : null } }];\n"
+        "jsCode": "// [N-22] 봉투 · 채널 확인 — 단일 진입 뒤 공통 검사(D-12 4절): 봉투 형식 · 발주 채널(F-046) · 흐름 판정. LLM 없음\n// 흐름: /발주점검 → order_check · 버튼 act:approve|reject:<AR> → approval · act:strat:<AR>:<전략> → strategy(F-016) · /근거 → evidence(F-055)\n// · 버튼 act:cat:<AR> → category 메뉴 · 선택 sel:cat:<AR> → category 상세(F-056) · 선택 sel:evd:<AR>:<n> → evidence(고른 상품) · 그 밖 → 준비 중 안내\n// 멱등(request_id → inbound_request) · 킬 스위치(ai_enabled) 는 바로 다음 '멱등 기록' · '접수 판정' 이 한다(같은 N-22)\nconst ORDER = '@@VAR:ORDER_CHANNEL_ID@@';   // 비어 있으면 채널을 가리지 않는다\nconst b = $input.first().json.body || {};\nconst bad = (m) => [{ json: { ok: false, http_status: 400, action: 'ignore', response: { error: { code: 'BAD_ENVELOPE', message: m } } } }];\nif (b.v !== 1) return bad('v 가 1 이 아니다');\nfor (const k of ['request_id', 'kind', 'name', 'guild_id', 'channel_id', 'received_at']) if (b[k] === undefined || b[k] === null || b[k] === '') return bad(`${k} 누락`);\nif (!b.user || !b.user.id) return bad('user.id 누락');\nconst inOrder = !ORDER || b.channel_id === ORDER || b.parent_channel_id === ORDER;\nlet action = 'ignore', ar_id = null, act = null, notice = null, category = '', product = String(((b.options || {})['상품'] ?? '')).trim();\nconst vals = Array.isArray(b.values) ? b.values.map(String) : [];\nconst m = /^act:(approve|reject):(AR-[0-9A-Za-z-]+)$/.exec(String(b.name));\nconst ms = /^act:strat:(AR-[0-9A-Za-z-]+):(cons|bal|aggr)$/.exec(String(b.name));\nconst mc = /^(act|sel):cat:(AR-[0-9A-Za-z-]+)$/.exec(String(b.name));\nconst me = /^sel:evd:(AR-[0-9A-Za-z-]+):\\d+$/.exec(String(b.name));\nconst mp = /^act:catpick:(AR-[0-9A-Za-z-]+)$/.exec(String(b.name));\nconst mq = /^qty:(AR-[0-9A-Za-z-]+):(\\d+)$/.exec(String(b.name));\nlet text = null;\nif (b.kind === 'command' && b.name === '발주점검') action = inOrder ? 'order_check' : 'notice';\nelse if (b.kind === 'command' && b.name === '근거') action = inOrder ? 'evidence' : 'notice';\nelse if (b.kind === 'component' && m) { action = inOrder ? 'approval' : 'notice'; act = m[1]; ar_id = m[2]; }\nelse if (b.kind === 'component' && ms) { action = inOrder ? 'strategy' : 'notice'; act = ms[2]; ar_id = ms[1]; }\nelse if (b.kind === 'component' && mc) { action = inOrder ? 'category' : 'notice'; ar_id = mc[2]; act = mc[1] === 'act' ? 'menu' : 'category'; category = act === 'category' ? (vals[0] || '') : ''; }\nelse if (b.kind === 'component' && mp) { action = inOrder ? 'category' : 'notice'; ar_id = mp[1]; act = 'qtymenu'; }\nelse if (b.kind === 'modal' && mq) { action = inOrder ? 'qty' : 'notice'; ar_id = mq[1]; category = mq[2]; text = String(((b.fields || {}).qty) ?? '').slice(0, 4000); }\nelse if (b.kind === 'component' && me) { action = inOrder ? 'evidence' : 'notice'; ar_id = me[1]; product = vals[0] || ''; }\nelse if (b.kind === 'command' || b.kind === 'component' || b.kind === 'modal') { action = 'notice'; notice = '아직 준비 중인 기능입니다.'; }\nif (action === 'notice' && !notice) notice = '이 기능은 #발주 채널에서 씁니다.';\nif (['order_check', 'approval', 'strategy', 'evidence', 'category', 'qty', 'notice'].includes(action) && !(b.interaction && b.interaction.token)) return bad('interaction 누락');\nreturn [{ json: { ok: true, http_status: 202, action, notice, ar_id, act, response: { accepted: true, request_id: b.request_id, flow: action },\n  request_id: b.request_id, received_at: b.received_at, product, category, text, kind: b.kind, user_id: String(b.user.id), display_name: String(b.user.display_name || ''), can_approve: b.can_approve === true,\n  channel_id: b.channel_id, order_channel: ORDER || b.channel_id, message_id: b.message_id || null,\n  app_id: b.interaction ? b.interaction.application_id : null, itoken: b.interaction ? b.interaction.token : null } }];\n"
       },
       "name": "[N-22] 봉투 · 채널 확인",
       "type": "n8n-nodes-base.code",
@@ -56,7 +56,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// [N-23] 권한 검사 — F-045. 승인 · 거절 · 전략 변경(F-016 ①)만 검사한다(점검은 조회일 뿐 — F-002). 권한은 봇이 판정해 봉투에 실은 can_approve 만 본다(D-10 3.3절)\n// 확인하지 못했으면(값 없음) false 로 본다 — 차단. N-28 은 다시 검사하지 않는다(D-12 4절)\nconst j = $('[N-22] 봉투 · 채널 확인').first().json;\nif (['approval', 'strategy'].includes(j.action) && j.can_approve !== true)\n  return [{ json: { ...j, action: 'notice', denied: true, notice: '승인 권한이 없습니다. 발주 채널 권한이 있는 점주 · 지정 승인자만 승인 · 거절 · 수정할 수 있습니다.' } }];\nreturn [{ json: j }];\n"
+        "jsCode": "// [N-23] 권한 검사 — F-045. 승인 · 거절 · 전략 변경 · 수량 수정(메뉴 · 제출, F-016 ①)만 검사한다(점검은 조회일 뿐 — F-002). 권한은 봇이 판정해 봉투에 실은 can_approve 만 본다(D-10 3.3절)\n// 확인하지 못했으면(값 없음) false 로 본다 — 차단. N-28 은 다시 검사하지 않는다(D-12 4절)\nconst j = $('접수 판정').first().json;\nif ((['approval', 'strategy', 'qty'].includes(j.action) || j.act === 'qtymenu') && j.can_approve !== true)\n  return [{ json: { ...j, action: 'notice', denied: true, notice: '승인 권한이 없습니다. 발주 채널 권한이 있는 점주 · 지정 승인자만 승인 · 거절 · 수정할 수 있습니다.' } }];\nreturn [{ json: j }];\n"
       },
       "name": "[N-23] 권한 검사",
       "type": "n8n-nodes-base.code",
@@ -70,8 +70,8 @@
     {
       "parameters": {
         "mode": "expression",
-        "numberOutputs": 5,
-        "output": "={{ ({ order_check: 0, approval: 1, notice: 2, strategy: 3 })[$json.action] ?? 4 }}"
+        "numberOutputs": 8,
+        "output": "={{ ({ order_check: 0, approval: 1, notice: 2, strategy: 3, evidence: 5, category: 6, qty: 7 })[$json.action] ?? 4 }}"
       },
       "name": "[N-24] 흐름 가르기",
       "type": "n8n-nodes-base.switch",
@@ -81,7 +81,7 @@
         0
       ],
       "id": "72100000-0000-4000-8000-000000000005",
-      "notes": "0 order_check · 1 approval · 2 안내(권한 없음 · 다른 채널 · 준비 중) · 3 전략 선택(N-28 의 F-016 ⑥) · 4 무시"
+      "notes": "0 order_check · 1 approval · 2 안내(권한 없음 · 다른 채널 · 준비 중) · 3 전략 선택(N-28 의 F-016 ⑥) · 4 무시 · 5 근거 조회(N-30) · 6 카테고리별 보기 · 수량 수정 카테고리 메뉴(N-30, F-056 · F-016 ⑦ a) · 7 수량 수정 제출(N-28 의 F-016 ⑦)"
     },
     {
       "parameters": {
@@ -305,7 +305,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// 결과 전송 목록 — 승인 처리 · 전략 선택(F-016) 결과를 Discord 로(디자인 v1)\n// ① 원래 메시지: 상태 라벨 · 색 · 상태 줄 + 버튼 비활성(orig) — 재검증 불가는 원래 모양으로 되돌림(restore) ② 결과 문구(원래 메시지에 답글) ③ 새 메시지(최종 내역 · 재승인 요청 — rec_ar 로 메시지 ID 기록)\n// 이미 처리 · 대체됨 · 없음 · 재검증 불가는 누른 사람에게만(ephemeral)도 알린다\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 2행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강). 카테고리별 보기 · 수량 수정은 22 · 26단계에서 추가\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: true })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst j = $('[N-23] 권한 검사').first().json; const r = $input.first().json || {};\nconst src = ['원래 메시지 읽기', '원래 메시지 읽기 (전략)'].find(n => $(n).isExecuted); const msg = src ? $(src).first().json : null;\nconst API = 'https://discord.com/api/v10'; const am = { parse: [] }; const at = `${API}/channels/${j.channel_id}/messages/${j.message_id}`;\nconst out = [];\nif (['already', 'superseded', 'not_found', 'unavailable', 'invalid'].includes(r.status))\n  out.push({ method: 'POST', url: `${API}/webhooks/${j.app_id}/${j.itoken}`, body: { content: r.text, flags: 64, allowed_mentions: am } });\nif (j.message_id && msg && msg.id) {\n  if (r.restore) out.push({ method: 'PATCH', url: at, body: { embeds: msg.embeds || [], components: msg.components || [] } });\n  else if (r.orig) out.push({ method: 'PATCH', url: at, body: relabel(msg, r.orig.label, r.orig.color, r.orig.line) });\n  else if (['superseded', 'not_found'].includes(r.status)) out.push({ method: 'PATCH', url: at, body: relabel(msg, '대체됨', 'muted', '새 계획 · 새 승인 요청으로 대체되었습니다') });\n}\nif (r.text && !['already', 'superseded', 'not_found', 'unavailable', 'invalid'].includes(r.status))\n  out.push({ method: 'POST', url: `${API}/channels/${j.channel_id}/messages`, body: { content: r.text, allowed_mentions: am, ...(j.message_id ? { message_reference: { message_id: j.message_id, fail_if_not_exists: false } } : {}) } });\nif (r.new_payload) out.push({ method: 'POST', url: `${API}/channels/${j.channel_id}/messages`, body: r.new_payload, rec_ar: r.rec_ar || '' });\nreturn out.map(x => ({ json: { rec_ar: '', ...x } }));\n"
+        "jsCode": "// 결과 전송 목록 — 승인 처리 · 전략 선택(F-016) 결과를 Discord 로(디자인 v1)\n// ① 원래 메시지: 상태 라벨 · 색 · 상태 줄 + 버튼 비활성(orig) — 재검증 불가는 원래 모양으로 되돌림(restore) ② 결과 문구(원래 메시지에 답글) ③ 새 메시지(최종 내역 · 재승인 요청 — rec_ar 로 메시지 ID 기록)\n// 이미 처리 · 대체됨 · 없음 · 재검증 불가는 누른 사람에게만(ephemeral)도 알린다\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 3행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강) · 3행 카테고리별 보기(F-056, 회색 — 처리된 계획도 보기는 된다). 수량 수정(F-016 ⑦, 회색 — 처리되면 끈다)\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] },\n  { type: 1, components: [{ type: 2, style: 2, label: '카테고리별 보기', custom_id: `act:cat:${ar_id}` },\n                          { type: 2, style: 2, label: '수량 수정', custom_id: `act:catpick:${ar_id}`, disabled: off }] }];\n// 상태가 바뀌면 버튼을 모두 끈다 — 카테고리별 보기(act:cat)만 남긴다(처리된 계획도 보기만 된다, F-056 예외 처리. 대체된 계획은 누르면 안내)\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: !String(c.custom_id || '').startsWith('act:cat:') })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\n// 수량 수정(F-016 ⑦)은 요청자 전용 메뉴의 입력창에서 온다 — 상태를 바꿀 원래 메시지는 승인 요청에 기록된 메시지(orig_message_id)다\nconst j = $('[N-23] 권한 검사').first().json; const isQty = $('[N-28] 수량 수정').isExecuted;\nconst r = (isQty ? $('[N-28] 수량 수정').first().json : $input.first().json) || {};\nconst src = ['원래 메시지 읽기', '원래 메시지 읽기 (전략)', '원래 메시지 읽기 (수량)'].find(n => $(n).isExecuted); const msg = src ? $(src).first().json : null;\nconst mid = isQty ? r.orig_message_id : j.message_id;\nconst API = 'https://discord.com/api/v10'; const am = { parse: [] }; const at = `${API}/channels/${j.channel_id}/messages/${mid}`;\nconst out = [];\nif (['already', 'superseded', 'not_found', 'unavailable', 'invalid'].includes(r.status))\n  out.push({ method: 'POST', url: `${API}/webhooks/${j.app_id}/${j.itoken}`, body: { content: r.text, flags: 64, allowed_mentions: am } });\nif (mid && msg && msg.id) {\n  if (r.restore) out.push({ method: 'PATCH', url: at, body: { embeds: msg.embeds || [], components: msg.components || [] } });\n  else if (r.orig) out.push({ method: 'PATCH', url: at, body: relabel(msg, r.orig.label, r.orig.color, r.orig.line) });\n  else if (['superseded', 'not_found'].includes(r.status)) out.push({ method: 'PATCH', url: at, body: relabel(msg, '대체됨', 'muted', '새 계획 · 새 승인 요청으로 대체되었습니다') });\n}\nif (r.text && !['already', 'superseded', 'not_found', 'unavailable', 'invalid'].includes(r.status))\n  out.push({ method: 'POST', url: `${API}/channels/${j.channel_id}/messages`, body: { content: r.text, allowed_mentions: am, ...(mid ? { message_reference: { message_id: mid, fail_if_not_exists: false } } : {}) } });\nif (r.new_payload) out.push({ method: 'POST', url: `${API}/channels/${j.channel_id}/messages`, body: r.new_payload, rec_ar: r.rec_ar || '' });\nreturn out.map(x => ({ json: { rec_ar: '', ...x } }));\n"
       },
       "name": "결과 전송 목록",
       "type": "n8n-nodes-base.code",
@@ -498,7 +498,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// 재검증 표시 — 승인 · 거절을 누르면 결과를 기다리지 않고 원래 메시지의 버튼을 바로 비활성으로(스타일 가이드 '누른 뒤'). 승인은 [재검증 중] 라벨 · 상태 줄\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 2행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강). 카테고리별 보기 · 수량 수정은 22 · 26단계에서 추가\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: true })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst j = $('[N-23] 권한 검사').first().json; const msg = $input.first().json || {};\nconst body = j.act === 'approve' ? relabel(msg, '재검증 중', 'info', '승인 접수 — 최신 재고 · 단가로 다시 확인하는 중') : relabel(msg, null, null, null);\nreturn [{ json: { url: `https://discord.com/api/v10/channels/${j.channel_id}/messages/${j.message_id}`, body, ok: !!(j.message_id && msg.id) } }];\n"
+        "jsCode": "// 재검증 표시 — 승인 · 거절을 누르면 결과를 기다리지 않고 원래 메시지의 버튼을 바로 비활성으로(스타일 가이드 '누른 뒤'). 승인은 [재검증 중] 라벨 · 상태 줄\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 3행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강) · 3행 카테고리별 보기(F-056, 회색 — 처리된 계획도 보기는 된다). 수량 수정(F-016 ⑦, 회색 — 처리되면 끈다)\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] },\n  { type: 1, components: [{ type: 2, style: 2, label: '카테고리별 보기', custom_id: `act:cat:${ar_id}` },\n                          { type: 2, style: 2, label: '수량 수정', custom_id: `act:catpick:${ar_id}`, disabled: off }] }];\n// 상태가 바뀌면 버튼을 모두 끈다 — 카테고리별 보기(act:cat)만 남긴다(처리된 계획도 보기만 된다, F-056 예외 처리. 대체된 계획은 누르면 안내)\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: !String(c.custom_id || '').startsWith('act:cat:') })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst j = $('[N-23] 권한 검사').first().json; const msg = $input.first().json || {};\nconst body = j.act === 'approve' ? relabel(msg, '재검증 중', 'info', '승인 접수 — 최신 재고 · 단가로 다시 확인하는 중') : relabel(msg, null, null, null);\nreturn [{ json: { url: `https://discord.com/api/v10/channels/${j.channel_id}/messages/${j.message_id}`, body, ok: !!(j.message_id && msg.id) } }];\n"
       },
       "name": "재검증 표시",
       "type": "n8n-nodes-base.code",
@@ -537,6 +537,138 @@
     },
     {
       "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:order_strategy@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ar_id": "={{ $('[N-23] 권한 검사').first().json.ar_id }}",
+            "strategy": "",
+            "discord_user_id": "={{ $('[N-23] 권한 검사').first().json.user_id }}",
+            "approver_name": "={{ $('[N-23] 권한 검사').first().json.display_name }}",
+            "mode": "qty",
+            "category": "={{ $('[N-23] 권한 검사').first().json.category }}",
+            "text": "={{ $('[N-23] 권한 검사').first().json.text }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "ar_id",
+              "displayName": "ar_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "strategy",
+              "displayName": "strategy",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "discord_user_id",
+              "displayName": "discord_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "approver_name",
+              "displayName": "approver_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[N-28] 수량 수정",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        750
+      ],
+      "id": "72100000-0000-4000-8000-000000000038",
+      "notes": "N-28 의 F-016 ⑦ 수량 수정 — 입력창 줄 반영 · 새 승인 요청(created_reason edit) · 최종 내역 메시지"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://discord.com/api/v10/channels/{{ $('[N-23] 권한 검사').first().json.channel_id }}/messages/{{ $json.orig_message_id || '0' }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "원래 메시지 읽기 (수량)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        750
+      ],
+      "id": "72100000-0000-4000-8000-000000000039",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "지금 승인 요청이 걸린 계획 · 최종 내역 메시지 — 새 요청을 냈다는 상태 줄 · 버튼 비활성에 쓴다(없으면 건너뜀)",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
         "method": "GET",
         "url": "=https://discord.com/api/v10/channels/{{ $json.channel_id }}/messages/{{ $json.message_id }}",
         "options": {},
@@ -563,7 +695,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// 대체 표시 본문 — 읽어 온 이전 메시지마다 [대체됨] · muted · '새 계획으로 대체됨 → B-…' · 버튼 비활성\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 2행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강). 카테고리별 보기 · 수량 수정은 22 · 26단계에서 추가\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: true })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst list = $('대체 표시 목록').all();\nreturn $input.all().map((it, i) => { const m = it.json || {}; const L = list[i] ? list[i].json : {};\n  return { json: { url: L.url, ok: !!m.id, body: relabel(m, '대체됨', 'muted', `새 계획으로 대체됨 → \\`${L.new_batch}\\``) } }; });\n"
+        "jsCode": "// 대체 표시 본문 — 읽어 온 이전 메시지마다 [대체됨] · muted · '새 계획으로 대체됨 → B-…' · 버튼 비활성\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 3행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강) · 3행 카테고리별 보기(F-056, 회색 — 처리된 계획도 보기는 된다). 수량 수정(F-016 ⑦, 회색 — 처리되면 끈다)\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] },\n  { type: 1, components: [{ type: 2, style: 2, label: '카테고리별 보기', custom_id: `act:cat:${ar_id}` },\n                          { type: 2, style: 2, label: '수량 수정', custom_id: `act:catpick:${ar_id}`, disabled: off }] }];\n// 상태가 바뀌면 버튼을 모두 끈다 — 카테고리별 보기(act:cat)만 남긴다(처리된 계획도 보기만 된다, F-056 예외 처리. 대체된 계획은 누르면 안내)\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: !String(c.custom_id || '').startsWith('act:cat:') })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst list = $('대체 표시 목록').all();\nreturn $input.all().map((it, i) => { const m = it.json || {}; const L = list[i] ? list[i].json : {};\n  return { json: { url: L.url, ok: !!m.id, body: relabel(m, '대체됨', 'muted', `새 계획으로 대체됨 → \\`${L.new_batch}\\``) } }; });\n"
       },
       "name": "대체 표시 본문",
       "type": "n8n-nodes-base.code",
@@ -624,6 +756,307 @@
     },
     {
       "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (INSERT INTO inbound_request (request_id, flow, kind, discord_user_id, received_at, n8n_execution_id)  SELECT $2::text, 'order', $3::text, $4::text, coalesce(nullif($5::text, '')::timestamptz, now()), $6::text WHERE $1::boolean  ON CONFLICT (request_id) DO NOTHING RETURNING request_id) SELECT json_build_object('dup', $1::boolean AND NOT EXISTS (SELECT 1 FROM ins), 'ai_enabled', coalesce((SELECT (value #>> '{}')::boolean FROM policy_setting WHERE category_id = 0 AND item = 'ai_enabled'),  (SELECT (default_value #>> '{}')::boolean FROM policy_item WHERE item = 'ai_enabled'), true)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.ok === true, $json.request_id || '', $json.kind || '', $json.user_id || '', $json.received_at || '', $execution.id ] }}"
+        }
+      },
+      "name": "멱등 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        200
+      ],
+      "id": "72100000-0000-4000-8000-000000000029",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "N-22 멱등 — inbound_request(request_id PK) INSERT 충돌 = 중복 · 킬 스위치 ai_enabled 읽기(policy_setting → policy_item 기본값). 봉투가 틀리면 기록 안 함"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 접수 판정 — N-22 의 나머지: 멱등(API-003 · D-02 409 DUPLICATE_REQUEST — 봇은 무시) · 킬 스위치 읽기(D-12 8.2절)\n// 같은 request_id 가 두 번 오면(봇 재전송 · 웹훅 재시도) 두 번째는 409 · 처리 없음. 승인 두 번 방지의 1차 방어(2차 = F-017 원자적 결정)\n// ai_enabled = false 여도 발주 흐름은 그대로 간다 — AI 설명(F-013)만 뺀다. 지금은 읽어서 넘기기만 한다(F-013 이 쓴다)\nconst j = $('[N-22] 봉투 · 채널 확인').first().json; const x = ($input.first().json || {}).x || {};\nif (!j.ok) return [{ json: j }];\nif (x.dup) return [{ json: { ...j, http_status: 409, action: 'ignore', duplicate: true, response: { error: { code: 'DUPLICATE_REQUEST', message: '이미 받은 요청입니다', request_id: j.request_id } } } }];\nreturn [{ json: { ...j, ai_enabled: x.ai_enabled !== false } }];\n"
+      },
+      "name": "접수 판정",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        330,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000030"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE inbound_request SET status = CASE WHEN $2::text IN ('ignore', 'notice') THEN 'ignored' ELSE 'done' END WHERE request_id = $1::text AND n8n_execution_id = $3::text RETURNING status;",
+        "options": {
+          "queryReplacement": "={{ [ $('[N-23] 권한 검사').first().json.request_id || '', $('[N-23] 권한 검사').first().json.action || '', $execution.id ] }}"
+        }
+      },
+      "name": "접수 마감",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3190,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000031",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "notes": "inbound_request.status done · ignored (이 실행이 받은 요청만)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_evidence@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "product": "={{ $('[N-23] 권한 검사').first().json.product }}",
+            "batch": "latest",
+            "mode": "product",
+            "ar_id": "",
+            "category": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "product",
+              "displayName": "product",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "batch",
+              "displayName": "batch",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "ar_id",
+              "displayName": "ar_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[N-30] 근거 조회",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        450
+      ],
+      "id": "72100000-0000-4000-8000-000000000032",
+      "notes": "F-055 — TOOL-005 · LLM 0 · 재계산 0 (D-12 N-30)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_evidence@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "product": "",
+            "batch": "",
+            "mode": "={{ ['menu', 'qtymenu'].includes($('[N-23] 권한 검사').first().json.act) ? 'menu' : 'category' }}",
+            "ar_id": "={{ $('[N-23] 권한 검사').first().json.ar_id }}",
+            "category": "={{ $('[N-23] 권한 검사').first().json.category }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "product",
+              "displayName": "product",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "batch",
+              "displayName": "batch",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "ar_id",
+              "displayName": "ar_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[N-30] 카테고리 조회",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        600
+      ],
+      "id": "72100000-0000-4000-8000-000000000035",
+      "notes": "F-056 — TOOL-005 카테고리 모드 · LLM 0 · 재계산 0"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 카테고리 메시지 — SCR-115(F-056). 요청자 전용(ephemeral 후속 메시지, 상호작용 토큰). LLM 0 · 재계산 0 — TOOL-005 카테고리 모드 결과만 옮긴다\n// menu: 카테고리 고르기 선택 메뉴(카테고리명 · 추천 수 · 지금 금액) / detail: 소계 · 추천 2줄 · 검토 필요 사유 · 발주 불필요 이어 쓰기 → 넘치면 이어지는 메시지(최대 4) · 마지막 메시지에 [상품 근거 보기] 메뉴(25개씩 최대 4)\n// 표 · 코드 블록 정렬은 쓰지 않는다(결정 18). 한도: 임베드 설명 3,500자 · 메시지 하나 5,500자 · 메시지 4개(D-01 limit/list-message · list-messages)\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 3행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강) · 3행 카테고리별 보기(F-056, 회색 — 처리된 계획도 보기는 된다). 수량 수정(F-016 ⑦, 회색 — 처리되면 끈다)\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] },\n  { type: 1, components: [{ type: 2, style: 2, label: '카테고리별 보기', custom_id: `act:cat:${ar_id}` },\n                          { type: 2, style: 2, label: '수량 수정', custom_id: `act:catpick:${ar_id}`, disabled: off }] }];\n// 상태가 바뀌면 버튼을 모두 끈다 — 카테고리별 보기(act:cat)만 남긴다(처리된 계획도 보기만 된다, F-056 예외 처리. 대체된 계획은 누르면 안내)\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: !String(c.custom_id || '').startsWith('act:cat:') })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst j = $('[N-23] 권한 검사').first().json; const r = $input.first().json || {};\nconst url = `https://discord.com/api/v10/webhooks/${j.app_id}/${j.itoken}`;\nconst post = body => ({ json: { method: 'POST', url, body: { flags: 64, allowed_mentions: { parse: [] }, ...body } } });\nif (!['menu', 'detail'].includes(r.status)) return [post({ content: r.text || '카테고리 목록을 열지 못했습니다.' })];\nconst VO = r.view_only ? `\\n> **처리된 계획입니다 — 보기만 됩니다.**` : '';\nconst head = `배치 \\`${r.batch.batch_id}\\` · ${kstDate(r.batch.as_of)} 기준 · 지금 승인 요청 기준`;\nif (r.status === 'menu' && j.act === 'qtymenu') {   // F-016 ⑦ (a) — 수량 수정 카테고리 고르기: 추천 · 검토 필요가 있는 카테고리를 앞에\n  if (r.view_only) return [post({ content: '이미 처리된 계획이라 수량을 고칠 수 없습니다. 최신 계획에서 고치세요.' })];\n  const cs = [...r.cats].sort((a, b) => (b.rec + b.rev) - (a.rec + a.rev) || a.name.localeCompare(b.name)).slice(0, 25);\n  return [post({ content: `**수량을 고칠 카테고리를 고르세요.** 고르면 입력창이 열립니다.\\n-# ${head}`,\n    components: [{ type: 1, components: [{ type: 3, custom_id: `sel:catqty:${r.ar_id}`, placeholder: '카테고리 고르기', min_values: 1, max_values: 1,\n      options: cs.map(c => ({ label: clip(c.name, 100), value: String(c.id), description: clip(`추천 ${c.rec} · 검토 필요 ${c.rev} · 지금 ${won(c.amount)}`, 100) })) }] }] })];\n}\nif (r.status === 'menu') {\n  const cs = r.cats.slice(0, 25);\n  if (!cs.length) return [post({ content: '이 계획에는 상품이 없습니다.' })];\n  return [post({ content: `**카테고리를 고르세요.**\\n-# ${head}${r.cats.length > 25 ? ` · 앞 25개만(나머지는 첨부 CSV)` : ''}${VO}`,\n    components: [{ type: 1, components: [{ type: 3, custom_id: `sel:cat:${r.ar_id}`, placeholder: '카테고리 고르기', min_values: 1, max_values: 1,\n      options: cs.map(c => ({ label: clip(c.name, 100), value: String(c.id), description: clip(`추천 ${c.rec} · ${won(c.amount)}${c.rev ? ` · 검토 필요 ${c.rev}` : ''} · 전체 ${c.n}종`, 100) })) }] }] })];\n}\n// ── detail ──\nconst c = r.category; const I = r.items || [];\nconst num = n => (n == null ? '-' : Number(n).toLocaleString('ko-KR'));\nconst rec = I.filter(i => i.verdict === 'recommend'), rev = I.filter(i => i.verdict === 'review'), none = I.filter(i => i.verdict === 'none');\nconst blocks = []; // { sec, text }\nconst sec = (name, list) => list.length && blocks.push({ sec: name, head: true, text: `**${name}**` });\nsec('추천', rec);\nfor (const i of rec) blocks.push({ sec: '추천', text: `${i.name} — 지금 ${i.cur} (보수 ${i.q.cons ?? '-'} · 균형 ${i.q.bal ?? '-'} · 공격 ${i.q.aggr ?? '-'})\\n-# 수요 ${num(i.demand)}(${i.days}일) · 품절 ${i.stockout || '없음'} · 폐기 위험 ${num(i.waste_risk)} · ${i.expiry === 'none' ? '기한 정보 없음' : `판매 가능 ${i.sell_days}일`} · 기대이익 ${i.profit_now == null ? '-' : won(i.profit_now)}` });\nsec('검토 필요', rev);\nfor (const i of rev) blocks.push({ sec: '검토 필요', text: `${i.name} — ${i.reason}${i.demand != null ? ` · 수요 ${num(i.demand)}` : ''}` });\nif (none.length) { blocks.push({ sec: '발주 불필요', head: true, text: `**발주 불필요 (${none.length}종)**` });\n  let buf = []; for (const i of none) { buf.push(`${i.name} ${i.cur}`); if (buf.join(' · ').length > 400) { blocks.push({ sec: '발주 불필요', text: buf.join(' · ') }); buf = []; } }\n  if (buf.length) blocks.push({ sec: '발주 불필요', text: buf.join(' · ') }); }\nconst sub = `소계  ${c.n}종 · 추천 ${c.rec} · 검토 필요 ${c.rev} · 발주 불필요 ${c.none} · ${won(c.amount)}`;\n// 임베드로 묶기 — 설명 3,500자 · 메시지 하나 2 임베드 · 5,500자. 새 임베드가 구역 중간에서 시작하면 '(이어서)' 머리\nconst EMB = 3500, MSG = 5500, MAXM = 4;\nconst embeds = []; let cur = { lines: [`-# ${head}`, sub + VO, ''], sec: null };\nconst flush = () => { embeds.push(cur.lines.join('\\n')); };\nfor (const b of blocks) {\n  const add = (b.head && cur.lines.length > 3 ? '\\n' : '') + b.text;\n  if (cur.lines.join('\\n').length + add.length + 1 > EMB) { flush(); cur = { lines: b.head ? [] : [`**${b.sec} (이어서)**`], sec: b.sec }; cur.lines.push(b.head ? b.text : b.text); }\n  else cur.lines.push(add);\n}\nflush();\n// 메시지로 묶기\nconst msgs = []; let m = [];\nfor (const e of embeds) { const len = m.reduce((s, x) => s + x.length, 0); if (m.length && (m.length >= 2 || len + e.length > MSG)) { msgs.push(m); m = []; } m.push(e); }\nif (m.length) msgs.push(m);\nlet cut = false; if (msgs.length > MAXM) { msgs.length = MAXM; cut = true; }\nconst k = msgs.length; const title = clip(c.name, 40);\n// 상품 근거 보기 — 추천 · 검토 필요 목록 순서대로 25개씩 최대 4개(100종). 둘 다 0 이면 발주 불필요 상품으로\nconst tg = (rec.length + rev.length ? [...rec, ...rev] : none).slice(0, 100);\nconst comps = [];\nconst qtyRow = { type: 1, components: [{ type: 2, style: 2, label: '이 카테고리 수량 수정', custom_id: `act:catqty:${r.ar_id}:${c.id}`, disabled: !!r.view_only }] };\nfor (let s = 0; s < tg.length; s += 25) { const part = tg.slice(s, s + 25);\n  comps.push({ type: 1, components: [{ type: 3, custom_id: `sel:evd:${r.ar_id}:${s / 25 + 1}`, placeholder: `상품 근거 보기 ${s + 1} ~ ${s + part.length}`, min_values: 1, max_values: 1,\n    options: part.map(i => ({ label: clip(i.name, 100), value: `id:${i.id}`, description: i.verdict === 'recommend' ? `추천 · 지금 ${i.cur}` : i.verdict === 'review' ? `검토 필요 · ${clip(i.reason, 80)}` : '발주 불필요' })) }] }); }\nconst out = msgs.map((ms, n) => { const last = n === k - 1;\n  const em = ms.map((d, x) => ({ color: COLOR.neutral, ...(x === 0 ? { title: n === 0 ? `${title} · 계획 상세${k > 1 ? ` (1/${k})` : ''}` : `${title} · 계획 상세 (이어서 ${n + 1}/${k})` } : {}),\n    description: clip(last && x === ms.length - 1 ? d + (cut ? '\\n\\n나머지는 첨부 CSV에서 보세요' : '') + (I.length > 100 && tg.length === 100 ? '\\n-# 100종을 넘는 상품은 /근거로 보세요' : '') : d, 4000) }));\n  return post({ embeds: em, ...(last ? { components: [...comps, qtyRow] } : {}) }); });\nreturn out;\n"
+      },
+      "name": "카테고리 메시지",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        600
+      ],
+      "id": "72100000-0000-4000-8000-000000000036"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 400
+            }
+          }
+        }
+      },
+      "name": "카테고리 전송",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        600
+      ],
+      "id": "72100000-0000-4000-8000-000000000037",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "요청자 전용 후속 메시지(flags 64) — 이어지는 메시지 순서를 지키려고 한 건씩 0.4초 간격"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 근거 메시지 — SCR-114(디자인 v1 evidEmbed): 요청자 전용(봇이 /근거 를 ephemeral 로 지연 응답 → 여기서 @original 을 고친다)\n// 머리(배치 · 기준 · 판정) · 지금 승인 요청의 수량 · 근거 4종 · 후보 수량별 손익(전략 표시 같은 형식, REG-042) · 저장된 [AI 설명] + 고지(있을 때만, REG-020 · 023)\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 3행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강) · 3행 카테고리별 보기(F-056, 회색 — 처리된 계획도 보기는 된다). 수량 수정(F-016 ⑦, 회색 — 처리되면 끈다)\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] },\n  { type: 1, components: [{ type: 2, style: 2, label: '카테고리별 보기', custom_id: `act:cat:${ar_id}` },\n                          { type: 2, style: 2, label: '수량 수정', custom_id: `act:catpick:${ar_id}`, disabled: off }] }];\n// 상태가 바뀌면 버튼을 모두 끈다 — 카테고리별 보기(act:cat)만 남긴다(처리된 계획도 보기만 된다, F-056 예외 처리. 대체된 계획은 누르면 안내)\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: !String(c.custom_id || '').startsWith('act:cat:') })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst j = $('[N-23] 권한 검사').first().json; const r = $input.first().json || {};\n// /근거 명령이면 @original 을 고치고, 카테고리 상세의 [상품 근거 보기] 선택이면 새 요청자 전용 후속 메시지로 보낸다(메뉴가 든 메시지를 지우지 않게)\nconst API = 'https://discord.com/api/v10'; const isCmd = j.kind === 'command';\nconst url = isCmd ? `${API}/webhooks/${j.app_id}/${j.itoken}/messages/@original` : `${API}/webhooks/${j.app_id}/${j.itoken}`;\nconst send = body => [{ json: { method: isCmd ? 'PATCH' : 'POST', url, body: { allowed_mentions: { parse: [] }, ...(isCmd ? {} : { flags: 64 }), ...body } } }];\nif (r.status !== 'ok') {\n  if (r.status === 'candidates') return send({ content: `${r.text}\\n${(r.candidates || []).slice(0, 10).map(c => `- ${c.name}`).join('\\n')}${r.n > 10 ? `\\n외 ${r.n - 10}개` : ''}` });\n  return send({ content: r.text || '근거를 찾지 못했습니다.' });\n}\nconst CLS = { fresh: '신선', general: '일반', slow: '저회전' };\nconst num = n => (n == null ? '-' : Number(n).toLocaleString('ko-KR'));\nconst ev = r.evidence || {}; const fs = ev.future_stock || {}; const pol = ev.policy || {};\nconst head = [`배치 \\`${r.batch.batch_id}\\` · ${kstDate(r.batch.as_of)} 기준 · ${r.verdict}`];\nconst c = r.current_request_qty;\nif (r.verdict_code === 'review') { const L = [...head, `**${r.verdict} — ${r.reason}**`]; if (r.ai_note) L.push('', `**[AI 설명]** ${r.ai_note}`);\n  return send({ embeds: [{ color: COLOR.neutral, title: clip(`상품 근거 · ${r.product.name} (${CLS[r.product.class] || r.product.category || '-'})`, 250), description: clip(L.join('\\n'), 4000),\n    ...(r.ai_note ? { footer: { text: 'AI 설명은 참고용입니다. 숫자는 계획 계산값입니다.' } } : {}) }] }); }\nif (c) head.push(`**지금 승인 요청의 수량  ${c.qty}개${c.qty ? ` (${SN[c.strategy] || SN[c.ar_strategy] || '직접 수정'})` : ''}**`);\nelse head.push('-# 열린 승인 요청 없음(승인 · 거절 · 대체됨)');\nconst pv = (k, label, unit = '') => { const v = pol[k]; return v && v.value != null ? `${label} ${v.value}${unit}(${v.source})` : null; };\nconst L = [...head, '',\n  `**예상 수요**  ${(ev.demand || []).map(d => `${d.day}(${d.dow}) ${d.expected}`).join(' · ') || '-'}`,\n  `**미래 재고**  현재 ${num(fs.on_hand)}개 · 발주 없으면 ${fs.stockout_at ? `${fs.stockout_at} 품절` : '기간 내 품절 없음'}(미충족 ${num(fs.unmet_if_no_order)}개) · 폐기 위험 ${num(fs.waste_risk)}개${fs.arrival ? ` · 입고 ${fs.arrival}` : ''}`,\n  `**소비기한**  ${ev.expiry && ev.expiry.calc === 'none' ? '계산 안 함' : (ev.expiry && ev.expiry.calc) || '-'}${ev.expiry && ev.expiry.notes && ev.expiry.notes.length ? ` (${ev.expiry.notes.join(' / ')})` : ''}`,\n  `**적용 정책**  ${[pv('min_order_qty', '최소 발주량'), pv('order_multiple', '발주 단위'), pv('max_order_qty', '최대 발주량'), pv('waste_tolerance', '폐기 허용', '%'), pv('lead_time_days', '리드타임', '일')].filter(Boolean).join(' · ') || '-'}`];\nif (r.pnl && r.pnl.length) { L.push('', `**후보 수량별 손익**${r.pnl_note ? ` (${r.pnl_note})` : ''}`);\n  for (const p of r.pnl) { if (p.gap_before) L.push('…'); L.push(`${p.q}개 · 기대이익 ${num(p.expected_profit)}원 · 폐기 ${p.waste ?? '-'} · 미충족 ${p.unmet ?? '-'}${p.strategies.length ? '  ' + p.strategies.map(k => `[${SN[k]}]`).join(' ') : ''}`); } }\nelse L.push('', `-# ${r.pnl_note || '손익표 없음'} — ${r.reason}`);\nif (r.ai_note) L.push('', `**[AI 설명]** ${r.ai_note}`);\nreturn send({ embeds: [{ color: COLOR.neutral, title: clip(`상품 근거 · ${r.product.name} (${CLS[r.product.class] || r.product.category || '-'})`, 250), description: clip(L.join('\\n'), 4000),\n  ...(r.ai_note ? { footer: { text: 'AI 설명은 참고용입니다. 숫자는 계획 계산값입니다.' } } : {}) }] });\n"
+      },
+      "name": "근거 메시지",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        450
+      ],
+      "id": "72100000-0000-4000-8000-000000000033"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "name": "근거 전송",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        450
+      ],
+      "id": "72100000-0000-4000-8000-000000000034",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "요청자 전용 — 봇이 ephemeral 로 지연 응답한 @original 을 고친다(상호작용 토큰, 인증 헤더 불필요)"
+    },
+    {
+      "parameters": {
         "jsCode": "// 안내 — 권한 없음 · 다른 채널 · 준비 중. 명령(지연 응답 type 5)이면 원래 응답을 고치고, 버튼(type 6)이면 누른 사람에게만(ephemeral) 보낸다\nconst j = $input.first().json; const API = 'https://discord.com/api/v10';\nconst isCmd = j.kind === 'command';\nreturn [{ json: { method: isCmd ? 'PATCH' : 'POST', url: isCmd ? `${API}/webhooks/${j.app_id}/${j.itoken}/messages/@original` : `${API}/webhooks/${j.app_id}/${j.itoken}`,\n  body: { content: j.notice, allowed_mentions: { parse: [] }, ...(isCmd ? {} : { flags: 64 }) } } }];\n"
       },
       "name": "안내 준비",
@@ -658,7 +1091,7 @@
     },
     {
       "parameters": {
-        "numberInputs": 4
+        "numberInputs": 6
       },
       "name": "전송 모음",
       "type": "n8n-nodes-base.merge",
@@ -693,7 +1126,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3300,
+        3410,
         0
       ],
       "id": "72100000-0000-4000-8000-000000000017",
@@ -713,6 +1146,28 @@
       ]
     },
     "[N-22] 봉투 · 채널 확인": {
+      "main": [
+        [
+          {
+            "node": "멱등 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "멱등 기록": {
+      "main": [
+        [
+          {
+            "node": "접수 판정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "접수 판정": {
       "main": [
         [
           {
@@ -780,6 +1235,115 @@
             "node": "전송 모음",
             "type": "main",
             "index": 3
+          }
+        ],
+        [
+          {
+            "node": "[N-30] 근거 조회",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[N-30] 카테고리 조회",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[N-28] 수량 수정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-28] 수량 수정": {
+      "main": [
+        [
+          {
+            "node": "원래 메시지 읽기 (수량)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "원래 메시지 읽기 (수량)": {
+      "main": [
+        [
+          {
+            "node": "결과 전송 목록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-30] 카테고리 조회": {
+      "main": [
+        [
+          {
+            "node": "카테고리 메시지",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "카테고리 메시지": {
+      "main": [
+        [
+          {
+            "node": "카테고리 전송",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "카테고리 전송": {
+      "main": [
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 5
+          }
+        ]
+      ]
+    },
+    "[N-30] 근거 조회": {
+      "main": [
+        [
+          {
+            "node": "근거 메시지",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "근거 메시지": {
+      "main": [
+        [
+          {
+            "node": "근거 전송",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "근거 전송": {
+      "main": [
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 4
           }
         ]
       ]
@@ -1026,6 +1590,17 @@
       "main": [
         [
           {
+            "node": "접수 마감",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "접수 마감": {
+      "main": [
+        [
+          {
             "node": "[N-32] 처리 끝",
             "type": "main",
             "index": 0
@@ -1036,6 +1611,7 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "executionTimeout": 600
+    "executionTimeout": 900,
+    "errorWorkflow": "@@WF:error_alert@@"
   }
 }

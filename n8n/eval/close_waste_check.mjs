@@ -44,10 +44,12 @@ function pipeline(code, { close_date = '2026-12-03', dry_run = false, quants = o
   const plan = ctx['폐기 계획'] = run(code['폐기 계획'], ctx)[0];
   const branch = !plan.ok || plan.dry_run ? 2 : plan.to_create.length ? 0 : plan.to_scrap_existing.length ? 1 : 2;
   if (branch !== 2) {
-    if (branch === 0) ctx['폐기 초안 생성'] = create;
+    // 생성은 항목마다 1번(생성 목록) — create 는 항목별 응답 배열, 하나만 주면 모든 항목에 같은 응답
+    if (branch === 0) { const g = ctx['생성 목록'] = run(code['생성 목록'], ctx); ctx['폐기 초안 생성'] = Array.isArray(create) ? create : g.map(() => create); }
     const list = ctx['확정 목록'] = run(code['확정 목록'], ctx);
     const real = list.filter(j => !j.skip);
-    if (real.length) ctx['폐기 확정'] = real.map((_, i) => scrap[i] ?? ok(true));
+    // '폐기 확정'은 '확정 반복'(Loop Over Items) 안에서 1건씩 돈다 — 결과 정리는 반복 노드의 done 출력(확정 응답 전부)을 읽는다
+    if (real.length) ctx['확정 반복'] = real.map((_, i) => scrap[i] ?? ok(true));
     ctx['폐기 다시 읽기'] = reread;
   }
   ctx['결과 정리'] = run(code['결과 정리'], ctx)[0];
@@ -56,10 +58,10 @@ function pipeline(code, { close_date = '2026-12-03', dry_run = false, quants = o
 }
 
 const CASES = [
-  { id: 'C1', what: '전부 확정 → done · 상품별 수량 · 원가', a: { create: ok([901, 902]), reread: ok([mv(901, 151, 5, 'done'), mv(902, 152, 6, 'done', undefined, 4)]) },
+  { id: 'C1', what: '전부 확정 → done · 상품별 수량 · 원가', a: { create: [ok([901]), ok([902])], reread: ok([mv(901, 151, 5, 'done'), mv(902, 152, 6, 'done', undefined, 4)]) },
     expect: r => r.out.status === 'done' && r.out.waste.total_qty === 11 && r.out.waste.total_cost === 15400 && r.out.retry_products.length === 0 && r.out.alert === null
                 && r.plan.to_create[0].vals.location_dest_id === 37 && r.plan.to_create[0].vals.is_scrap === true && r.plan.to_create[0].vals.origin === '편AI점 마감 2026-12-03' },
-  { id: 'C2', what: '하나는 재고 부족(안내 창) → partial · 재시도 1 · 알림', a: { create: ok([901, 902]), scrap: [ok(true), ok({ res_model: 'stock.warn.insufficient.qty.scrap', type: 'ir.actions.act_window' })],
+  { id: 'C2', what: '하나는 재고 부족(안내 창) → partial · 재시도 1 · 알림', a: { create: [ok([901]), ok([902])], scrap: [ok(true), ok({ res_model: 'stock.warn.insufficient.qty.scrap', type: 'ir.actions.act_window' })],
       reread: ok([mv(901, 151, 5, 'done'), mv(902, 152, 6, 'assigned', undefined, 4)]) },
     expect: r => r.out.status === 'partial' && r.out.waste.total_qty === 7 && r.out.retry_products.length === 1 && r.out.retry_products[0].product_id === 152
                 && /재고 부족/.test(r.out.retry_products[0].reason) && /일부 실패/.test(r.out.alert) },
@@ -78,6 +80,11 @@ const CASES = [
     expect: (r, code) => { const p = run(code['마감 준비'], {}, { close_date: '2026-12-03' })[0]; return p.cutoff_utc === '2026-12-04 15:00:00' && p.req_quants.domain.some(d => d[0] === 'lot_id.expiration_date' && d[1] === '<' && d[2] === '2026-12-04 15:00:00'); } },
   { id: 'C8', what: '전날 재시도 목록 — 오늘도 대상이면 retry_today · 사라졌으면 not_found_today', a: { dry_run: true, prev_retry: [{ key: '151|5|45' }, { key: '999|1|45' }] },
     expect: r => r.out.prev_retry.find(x => x.key === '151|5|45').now === 'retry_today' && r.out.prev_retry.find(x => x.key === '999|1|45').now === 'not_found_today' },
+  { id: 'C9', what: '생성은 상품별 1건씩 — 151 생성 · 확정 응답 정상인데 다시 읽으니 미확정 / 152 생성 오류 → 사유가 상품별로 갈린다',
+    a: { create: [ok([901]), http(500, { name: 'builtins.ValueError', message: 'Expected singleton' })], scrap: [ok(true)], reread: ok([mv(901, 151, 5, 'assigned')]) },
+    expect: r => r.out.status === 'failed' && r.out.retry_products.length === 2
+                && /확정 안 됨\(state assigned\)/.test(r.out.retry_products.find(x => x.product_id === 151).reason)
+                && /초안 생성 실패: Expected singleton/.test(r.out.retry_products.find(x => x.product_id === 152).reason) },
 ];
 
 const MUTANTS = [
@@ -85,6 +92,7 @@ const MUTANTS = [
   { id: 'M2', what: '확정 하나만 있어도 done 으로 판정', node: '결과 정리', from: "retry.length === 0 ? 'done'", to: "lines.length ? 'done'" },
   { id: 'M3', what: '오늘 이미 확정된 것을 다시 만든다(중복 폐기)', node: '폐기 계획', from: "doneToday.has(k) ? 'already_done'", to: "false ? 'already_done'" },
   { id: 'M4', what: '안내 창(재고 부족) 응답을 성공으로 본다 → 사유 누락', node: '결과 정리', from: "pv.v.res_model === 'stock.warn.insufficient.qty.scrap'", to: 'false' },
+  { id: 'M5', what: '생성 실패 하나를 새로 만든 상품 전부의 사유로 붙인다(상품별 구분 없음)', node: '결과 정리', from: "(listMeta.create_errors ? listMeta.create_errors[t.key] : listMeta.create_error) ?", to: 'listMeta.create_error ?' },
 ];
 
 function evalAll(code) {

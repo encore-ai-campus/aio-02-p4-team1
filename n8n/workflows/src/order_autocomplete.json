@@ -1,0 +1,145 @@
+{
+  "name": "발주 · 상품 자동완성 (order_autocomplete)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pyeon/order/autocomplete",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "[N-21] 자동완성 진입",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "72400000-0000-4000-8000-000000000001",
+      "webhookId": "a2400000-0000-4000-8000-0000000000ac",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:bot_auth@@"
+      },
+      "notes": "API-004 — /근거 상품 자동완성. Discord 가 3초 안 동기 응답을 요구 → n8n 2초 예산. Odoo 를 부르지 않는다(저장된 배치만)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 입력 꺼내기 — 봉투 kind=autocomplete · options={\"상품\":{\"value\":\"참치\",\"focused\":true}} (API-004). 봉투가 틀려도 빈 목록으로 답한다(봇이 기다리지 않게)\nconst b = $input.first().json.body || {}; const o = (b.options || {})['상품'];\nconst q = String(o && typeof o === 'object' ? (o.value ?? '') : (o ?? '')).trim().slice(0, 50);\nreturn [{ json: { q, ok: b.v === 1 && b.kind === 'autocomplete' } }];\n"
+      },
+      "name": "입력 꺼내기",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "72400000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH b AS (SELECT batch_id FROM order_batch WHERE status NOT IN ('running', 'failed') ORDER BY created_at DESC LIMIT 1) SELECT coalesce(json_agg(json_build_object('code', c.product_code, 'id', c.product_id, 'name', c.product_name, 'verdict', c.verdict)), '[]'::json) AS x FROM ( SELECT i.product_code, i.product_id, i.product_name, i.verdict FROM batch_item i JOIN b ON b.batch_id = i.batch_id  WHERE $1::text = '' OR position(lower($1::text) in lower(i.product_name)) > 0 OR lower(coalesce(i.product_code, '')) LIKE lower($1::text) || '%'  ORDER BY CASE i.verdict WHEN 'recommend' THEN 0 WHEN 'review' THEN 1 ELSE 2 END, i.product_name LIMIT 25) c;",
+        "options": {
+          "queryReplacement": "={{ [ $json.q ] }}"
+        }
+      },
+      "name": "후보 읽기",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        0
+      ],
+      "id": "72400000-0000-4000-8000-000000000003",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "최근 게시 배치의 상품 25개 — 추천 · 검토 필요 · 발주 불필요 순"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 후보 만들기 — choices[].name = 상품명 · 판정(100자 이하) · value = 상품 코드(없으면 id:<번호>) — 실행 때 이름이 아니라 값으로 확정(F-055 ②)\nconst VERD = { recommend: '추천', review: '검토 필요', none: '발주 불필요' };\nconst ok = $('입력 꺼내기').first().json.ok; const rows = ok ? (($input.first().json || {}).x || []) : [];\nconst choices = rows.slice(0, 25).map(r => ({ name: `${r.name} · ${VERD[r.verdict] || r.verdict}`.slice(0, 100), value: String(r.code || `id:${r.id}`).slice(0, 100) }));\nreturn [{ json: { response: { choices } } }];\n"
+      },
+      "name": "후보 만들기",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "72400000-0000-4000-8000-000000000004"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "name": "자동완성 응답",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        880,
+        0
+      ],
+      "id": "72400000-0000-4000-8000-000000000005",
+      "notes": "단일 출구 — choices 최대 25"
+    }
+  ],
+  "connections": {
+    "[N-21] 자동완성 진입": {
+      "main": [
+        [
+          {
+            "node": "입력 꺼내기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "입력 꺼내기": {
+      "main": [
+        [
+          {
+            "node": "후보 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "후보 읽기": {
+      "main": [
+        [
+          {
+            "node": "후보 만들기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "후보 만들기": {
+      "main": [
+        [
+          {
+            "node": "자동완성 응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 10,
+    "errorWorkflow": "@@WF:error_alert@@"
+  }
+}
