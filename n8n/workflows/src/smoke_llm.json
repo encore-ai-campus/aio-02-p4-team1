@@ -1,0 +1,299 @@
+{
+  "name": "D-04 LLM 접속 확인",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pyeon-smoke-llm",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "name": "smoke 진입",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000001",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:debug_auth@@"
+      },
+      "webhookId": "5e000000-0000-4000-8000-0000000000dd",
+      "notes": "D-04 LLM 접속 확인. dev 전용"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('smoke 진입').item.json.body.q }}",
+        "batching": {}
+      },
+      "name": "주 호출",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        260,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_MAIN_MODEL@@",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "name": "주 모델 (Anthropic)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        260,
+        220
+      ],
+      "id": "5e000000-0000-4000-8000-000000000003",
+      "credentials": {
+        "anthropicApi": "@@CRED:llm_anthropic@@"
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('smoke 진입').item.json.body.q }}",
+        "batching": {}
+      },
+      "name": "서브 호출",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        560,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000004"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_SUB_MODEL@@",
+          "mode": "id"
+        },
+        "responsesApiEnabled": "@@VAR:LLM_RESPONSES_API@@",
+        "options": {}
+      },
+      "name": "서브 모델 (OpenAI)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        560,
+        220
+      ],
+      "id": "5e000000-0000-4000-8000-000000000005",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('smoke 진입').item.json.body.q }}",
+        "batching": {},
+        "needsFallback": true
+      },
+      "name": "대체 확인",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        860,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000006"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:SMOKE_BAD_MODEL@@",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "name": "주 모델 - 일부러 틀린 ID",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        820,
+        220
+      ],
+      "id": "5e000000-0000-4000-8000-000000000007",
+      "credentials": {
+        "anthropicApi": "@@CRED:llm_anthropic@@"
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_SUB_MODEL@@",
+          "mode": "id"
+        },
+        "responsesApiEnabled": "@@VAR:LLM_RESPONSES_API@@",
+        "options": {}
+      },
+      "name": "대체 모델 (OpenAI)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        960,
+        220
+      ],
+      "id": "5e000000-0000-4000-8000-000000000008",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "r1",
+              "name": "main_answer",
+              "value": "={{ $('주 호출').item.json.text }}",
+              "type": "string"
+            },
+            {
+              "id": "r2",
+              "name": "sub_answer",
+              "value": "={{ $('서브 호출').item.json.text }}",
+              "type": "string"
+            },
+            {
+              "id": "r3",
+              "name": "fallback_answer",
+              "value": "={{ $('대체 확인').item.json.text }}",
+              "type": "string"
+            },
+            {
+              "id": "r4",
+              "name": "main_model",
+              "value": "@@VAR:LLM_MAIN_MODEL@@",
+              "type": "string"
+            },
+            {
+              "id": "r5",
+              "name": "sub_model",
+              "value": "@@VAR:LLM_SUB_MODEL@@",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "결과",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1160,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000009"
+    }
+  ],
+  "connections": {
+    "smoke 진입": {
+      "main": [
+        [
+          {
+            "node": "주 호출",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "주 호출": {
+      "main": [
+        [
+          {
+            "node": "서브 호출",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "서브 호출": {
+      "main": [
+        [
+          {
+            "node": "대체 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 확인": {
+      "main": [
+        [
+          {
+            "node": "결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "주 모델 (Anthropic)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "주 호출",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "서브 모델 (OpenAI)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "서브 호출",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "주 모델 - 일부러 틀린 ID": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "대체 확인",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 모델 (OpenAI)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "대체 확인",
+            "type": "ai_languageModel",
+            "index": 1
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

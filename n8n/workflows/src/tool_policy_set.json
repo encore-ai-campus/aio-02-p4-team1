@@ -1,0 +1,338 @@
+{
+  "name": "툴 · 정책 변경 (tool_policy_set)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "action"
+            },
+            {
+              "name": "item"
+            },
+            {
+              "name": "value"
+            },
+            {
+              "name": "category"
+            },
+            {
+              "name": "pc_id"
+            },
+            {
+              "name": "discord_user_id"
+            },
+            {
+              "name": "display_name"
+            },
+            {
+              "name": "channel_id"
+            }
+          ]
+        }
+      },
+      "name": "변경 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "71040000-0000-4000-8000-000000000001",
+      "notes": "TOOL-104 change_policy (F-021 ②). 쓰기 툴 — LLM 에 노출하지 않는다. action = request(/정책 변경) · confirm(pol:ok:<PC>) · cancel(pol:cancel:<PC>). discord_user_id · display_name · channel_id = 세션"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT json_build_object('items', (SELECT json_agg(row_to_json(i) ORDER BY i.area, i.item) FROM policy_item i), 'settings', (SELECT coalesce(json_agg(json_build_object('category_id', s.category_id, 'item', s.item, 'value', s.value, 'updated_at', s.updated_at)), '[]'::json) FROM policy_setting s), 'changes', (SELECT coalesce(json_agg(c ORDER BY c.decided_at DESC), '[]'::json) FROM (SELECT pc_id, category_id, item, old_value, new_value, decided_at FROM policy_change   WHERE status = 'applied' ORDER BY decided_at DESC LIMIT 30) c), 'pc', (SELECT row_to_json(p) FROM policy_change p WHERE p.pc_id = $1::text), 'now', now()) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.pc_id || '' ] }}"
+        }
+      },
+      "name": "정책 읽기",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "id": "71040000-0000-4000-8000-000000000002",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "policy_item · policy_setting · 최근 반영 · 확인 대상 변경 요청(pc_id)"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/pos.category/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"domain\": [], \"fields\": [\"id\", \"name\"]}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "name": "카테고리 이름",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "71040000-0000-4000-8000-000000000003",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "POS 카테고리 이름 ↔ ID (policy_setting.category_id = POS 카테고리 ID). 실패해도 매장 전체 · 숫자 ID 는 그대로 된다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [TOOL-104] change_policy — 운영 정책 변경 (F-021 ②). 쓰기(업무 DB) · LLM 에 노출하지 않는다(D-10 결정 3)\n// action: request(값 검증 → 변경 전 · 후 + 확인 ID) · confirm(확인 버튼 pol:ok:<PC>) · cancel(pol:cancel:<PC>)\n// 실행자 = 세션 discord_user_id(서명 봉투). 권한(F-045)은 N-29 가 can_approve 로 먼저 거른다 — 여기서 다시 계산하지 않는다\n// 확인 · 취소는 요청한 사람만(결정 29), 요청 뒤 15분 안(결정 29). 같은 항목 · 범위에 새 요청이 오면 이전 대기 요청은 expired\n// 반영 = policy_setting(category_id 0 = 매장 전체). 엔진은 배치 시작 때 읽으므로 '다음 점검부터 반영'(결정 4)\n\nconst norm = s => String(s ?? '').toLowerCase().replace(/[\\s·()\\[\\]_\\-.,/]/g, '');\nconst subseq = (q, t) => { let i = 0; for (const ch of t) if (ch === q[i]) i++; return q.length > 0 && i === q.length; };\nconst findItems = (items, q, area) => {\n  const nq = norm(q), na = norm(area);\n  let pool = na ? items.filter(i => norm(i.area) === na || subseq(na, norm(i.area))) : items;\n  if (!nq) return { hits: pool, exact: false };\n  const score = i => { const k = norm(i.item), l = norm(i.label_ko);\n    return (k === nq || l === nq) ? 3 : (l.includes(nq) || nq.includes(l)) ? 2 : subseq(nq, l) ? 1 : 0; };\n  const sc = pool.map(i => [i, score(i)]).filter(x => x[1] > 0); const top = Math.max(0, ...sc.map(x => x[1]));\n  return { hits: sc.filter(x => x[1] === top).map(x => x[0]), exact: top === 3 };\n};\nconst catInfo = (res) => { try { const raw = res.body ?? res.data; const b = typeof raw === 'string' ? JSON.parse(raw) : raw;\n  return Array.isArray(b) ? b.map(c => ({ id: c.id, name: c.name })) : null; } catch (e) { return null; } };\nconst findCategory = (cats, q) => {\n  const s = String(q ?? '').trim();\n  if (!s || norm(s) === norm('매장') || norm(s) === norm('매장 전체')) return { id: 0, name: '매장 전체' };\n  if (/^\\d+$/.test(s)) { const id = Number(s); const c = (cats || []).find(x => x.id === id); return { id, name: c ? c.name : `카테고리 ${id}` }; }\n  if (!cats) return { error: '카테고리 이름을 확인할 수 없다(Odoo 조회 실패) — 카테고리 ID 로 다시' };\n  const ns = norm(s); const eq = cats.filter(c => norm(c.name) === ns);\n  const hit = eq.length ? eq : cats.filter(c => norm(c.name).includes(ns));\n  if (hit.length === 1) return { id: hit[0].id, name: hit[0].name };\n  return hit.length ? { error: `카테고리가 여러 개와 맞는다`, candidates: hit.slice(0, 25).map(c => c.name) } : { error: `카테고리를 찾지 못했다: ${s}` };\n};\nconst settingMap = settings => { const m = new Map(); for (const s of settings || []) m.set(`${Number(s.category_id)}:${s.item}`, s); return m; };\nconst effective = (it, smap, catId) => {\n  const c = catId ? smap.get(`${catId}:${it.item}`) : null; const st = smap.get(`0:${it.item}`);\n  if (c) return { value: c.value, level: 'category', source: '카테고리 설정', updated_at: c.updated_at };\n  if (st) return { value: st.value, level: 'store', source: '매장 설정', updated_at: st.updated_at };\n  return { value: it.default_value, level: 'default', source: '기본값', updated_at: null };\n};\nconst ENUM_KO = { cons: '보수', bal: '균형', aggr: '공격', review: '검토 필요', none: '발주 불필요' };\nconst show = (it, v) => {\n  if (v === null || v === undefined) return '없음';\n  if (it.value_type === 'bool') return v === true ? '켜짐' : v === false ? '꺼짐' : String(v);\n  if (it.value_type === 'enum') return ENUM_KO[v] ? `${ENUM_KO[v]}(${v})` : String(v);\n  return `${v}${it.unit || ''}`;\n};\n\nconst inp = $('변경 입력').first().json;\nconst x = ($('정책 읽기').first().json || {}).x || {};\nconst cats = catInfo($input.first().json || {});\nconst items = x.items || []; const smap = settingMap(x.settings);\nconst who = String(inp.discord_user_id || '').trim(); const action = String(inp.action || 'request');\nconst rej = (reason, extra = {}) => [{ json: { route: 3, status: 'rejected', action, reason, ...extra } }];\nif (!who) return rej('실행자(discord_user_id) 없음 — 세션에서만 받는다');\nconst catName = id => id === 0 ? '매장 전체' : ((cats || []).find(c => c.id === id) || {}).name || `카테고리 ${id}`;\nconst VALID_MIN = 15;\nif (action === 'confirm' || action === 'cancel') {\n  const pc = x.pc; if (!pc) return rej(`변경 요청 없음: ${inp.pc_id || ''}`);\n  const it = items.find(i => i.item === pc.item);\n  const base = { pc_id: pc.pc_id, item: pc.item, label: it ? it.label_ko : pc.item, category: { id: pc.category_id, name: catName(pc.category_id) } };\n  if (pc.requested_by !== who) return rej('요청한 사람만 확인 · 취소할 수 있다', base);\n  if (pc.status === 'applied') return [{ json: { route: 3, status: action === 'confirm' ? 'applied' : 'rejected', action, already: true, reason: action === 'confirm' ? '이미 반영됨' : '이미 반영되어 취소할 수 없다', ...base } }];\n  if (pc.status !== 'pending') return rej(`이미 처리된 요청(${pc.status})`, base);\n  if (action === 'cancel') return [{ json: { route: 2, action, pc_id: pc.pc_id, who, ...base } }];\n  if (Date.parse(x.now) - Date.parse(pc.requested_at) > VALID_MIN * 60e3) return [{ json: { route: 1, action, pc_id: pc.pc_id, who, expect_expired: true, ...base } }];\n  // 반영 직전 다시 검증 — 그사이 policy_item 범위가 바뀌었을 수 있다\n  const e = effective(it, smap, pc.category_id);\n  return [{ json: { route: 1, action, pc_id: pc.pc_id, who, ...base, before: show(it, e.value), after: show(it, pc.new_value),\n    display_name: String(inp.display_name || '') } }];\n}\n// request\nconst cat = findCategory(cats, inp.category); if (cat.error) return rej(cat.error, { candidates: cat.candidates || [] });\nconst { hits, exact } = findItems(items, inp.item, '');\nif (!String(inp.item || '').trim()) return rej('항목 없음');\nif (!hits.length) return rej(`항목을 찾지 못했다: ${inp.item}`, { candidates: items.filter(i => i.changeable).map(i => i.label_ko) });\nif (hits.length > 1 && !exact) return rej('항목이 여러 개와 맞는다 — 이름을 더 적어 주세요', { candidates: hits.map(i => i.label_ko) });\nconst it = hits[0];\nif (!it.changeable) return rej(`${it.label_ko} 은(는) /정책 으로 바꾸지 않는다(승인 유효 범위 · 지정 승인자는 별도 절차)`, { item: it.item });\nconst raw = String(inp.value ?? '').trim(); if (!raw) return rej('값 없음', { item: it.item });\nconst lo = it.min_value === null ? null : Number(it.min_value), hi = it.max_value === null ? null : Number(it.max_value);\nconst rangeText = `허용 범위는 ${lo ?? ''}~${hi ?? ''}${it.unit || ''}입니다`;\nlet v;\nif (['number', 'percent', 'days'].includes(it.value_type)) {\n  const n = Number(raw.replace(/[%일개건,\\s]/g, ''));\n  if (!Number.isFinite(n)) return rej(`숫자가 아니다: ${raw}`, { item: it.item });\n  if ((it.value_type === 'days' || it.unit === '개' || it.unit === '건') && !Number.isInteger(n)) return rej(`정수만 쓸 수 있다: ${raw}`, { item: it.item });\n  if ((lo !== null && n < lo) || (hi !== null && n > hi)) return rej(rangeText, { item: it.item });\n  v = n;\n} else if (it.value_type === 'bool') {\n  const t = norm(raw); v = ['true', 'on', '켜기', '켜짐', '예', '사용'].includes(t) ? true : ['false', 'off', '끄기', '꺼짐', '아니오', '사용안함'].includes(t) ? false : null;\n  if (v === null) return rej('켜기 · 끄기 중 하나로 적어 주세요', { item: it.item });\n} else if (it.value_type === 'enum') {\n  const ALIAS = { '보수': 'cons', '보수적': 'cons', '균형': 'bal', '공격': 'aggr', '공격적': 'aggr', '검토': 'review', '검토필요': 'review', '발주불필요': 'none', '불필요': 'none' };\n  v = ALIAS[norm(raw)] || raw.toLowerCase();\n  const allowed = Array.isArray(it.allowed_values) ? it.allowed_values : null;\n  if (!allowed) return rej(`${it.label_ko} 의 허용 값 목록이 없다(sql/03_policy_enum.sql) — 바꾸지 않는다`, { item: it.item });\n  if (!allowed.includes(v)) return rej(`허용 값은 ${allowed.map(a => ENUM_KO[a] ? `${ENUM_KO[a]}(${a})` : a).join(' · ')} 입니다`, { item: it.item });\n} else {\n  if (it.item === 'daily_close_time' && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(raw)) return rej('시각은 HH:MM(00:00 ~ 23:59)으로 적어 주세요', { item: it.item });\n  v = raw;\n}\nconst cur = effective(it, smap, cat.id); const own = smap.get(`${cat.id}:${it.item}`);\nif (JSON.stringify(cur.value) === JSON.stringify(v)) return rej(`이미 그 값입니다(${show(it, v)} · ${cur.source})`, { item: it.item });\nconst notes = ['다음 점검부터 반영됩니다. 이미 올라온 계획은 그대로입니다.'];\nif (it.product_level) notes.push('상품별 값(Odoo 공급처 · 재주문 규칙 · 상품별 발주 규칙)이 있는 상품은 그 값이 먼저입니다. 상품별 값은 Odoo 에서 바꿉니다');\nreturn [{ json: { route: 0, action, who, item: it.item, label: it.label_ko, category: cat, value_json: JSON.stringify(v), old_json: own ? JSON.stringify(own.value) : '',\n  before: `${show(it, cur.value)}${cur.level === 'default' ? '(기본값)' : cur.level === 'store' && cat.id ? '(매장 설정)' : ''}`, after: show(it, v), notes } }];\n"
+      },
+      "name": "변경 계획",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "71040000-0000-4000-8000-000000000004"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 4,
+        "output": "={{ $json.route }}"
+      },
+      "name": "변경 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "71040000-0000-4000-8000-000000000005",
+      "notes": "0 요청 기록 · 1 확인(반영) · 2 취소 · 3 거부 → 결과"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH exp AS (UPDATE policy_change SET status = 'expired', decided_at = now() WHERE item = $2::text AND category_id = $3::int AND status = 'pending' RETURNING 1), d AS (SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYYMMDD') AS ymd), ins AS (INSERT INTO policy_change (pc_id, category_id, item, old_value, new_value, requested_by)  SELECT 'PC-' || d.ymd || '-' || lpad(((SELECT count(*) FROM policy_change WHERE pc_id LIKE 'PC-' || d.ymd || '-%') + 1)::text, 3, '0'),  $3::int, $2::text, NULLIF($4::text, '')::jsonb, $5::jsonb, $1::text FROM d RETURNING pc_id, requested_at) SELECT json_build_object('pc_id', (SELECT pc_id FROM ins), 'requested_at', (SELECT requested_at FROM ins), 'expired', (SELECT count(*) FROM exp)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.who, $json.item, String($json.category.id), $json.old_json, $json.value_json ] }}"
+        }
+      },
+      "name": "요청 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        -200
+      ],
+      "id": "71040000-0000-4000-8000-000000000006",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "policy_change pending — 같은 항목 · 범위의 이전 대기 요청은 expired"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH pc AS (UPDATE policy_change SET status = 'applied', decided_at = now() WHERE pc_id = $1::text AND status = 'pending' AND requested_by = $2::text  AND requested_at > now() - interval '15 minutes' RETURNING category_id, item, new_value), up AS (INSERT INTO policy_setting (category_id, item, value, updated_by, updated_at) SELECT category_id, item, new_value, $2::text, now() FROM pc  ON CONFLICT (category_id, item) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now() RETURNING item), ex AS (UPDATE policy_change SET status = 'expired', decided_at = now() WHERE pc_id = $1::text AND status = 'pending' AND requested_at <= now() - interval '15 minutes' RETURNING 1) SELECT json_build_object('applied', (SELECT count(*) FROM up), 'expired', (SELECT count(*) FROM ex)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.pc_id, $json.who ] }}"
+        }
+      },
+      "name": "확인 반영",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "71040000-0000-4000-8000-000000000007",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "policy_change applied + policy_setting upsert — 요청자 · 대기 · 15분 조건을 한 문장에서"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH c AS (UPDATE policy_change SET status = 'cancelled', decided_at = now() WHERE pc_id = $1::text AND status = 'pending' AND requested_by = $2::text RETURNING 1) SELECT json_build_object('cancelled', (SELECT count(*) FROM c)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.pc_id, $json.who ] }}"
+        }
+      },
+      "name": "취소 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        200
+      ],
+      "id": "71040000-0000-4000-8000-000000000008",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "policy_change cancelled (요청자만)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 변경 결과 — 단일 출구. status: pending(확인 대기) · applied · cancelled · expired · rejected\n// 확인 버튼 custom_id = pol:ok:<PC> · pol:cancel:<PC>(D-02). applied 면 채널 공개 기록 문구(SCR-110)를 함께 낸다\nconst p = $('변경 계획').first().json;\nconst base = { tool: 'change_policy', action: p.action, item: p.item || null, label: p.label || null, category: p.category || null, n8n_execution_id: $execution.id };\nif (p.route === 3) return [{ json: { ...base, status: p.status, reason: p.reason, pc_id: p.pc_id || null, already: !!p.already, candidates: p.candidates || [] } }];\nconst x = ($input.first().json || {}).x || {};\nif (p.route === 0) {\n  if (!x.pc_id) return [{ json: { ...base, status: 'rejected', reason: '변경 요청 기록 실패' } }];\n  return [{ json: { ...base, status: 'pending', pc_id: x.pc_id, before: p.before, after: p.after, notes: p.notes, replaced_pending: Number(x.expired) || 0,\n    message: `${p.category.name} · ${p.label}  ${p.before} → ${p.after}`, buttons: [`pol:cancel:${x.pc_id}`, `pol:ok:${x.pc_id}`], valid_minutes: 15 } }];\n}\nif (p.route === 2) return [{ json: { ...base, status: Number(x.cancelled) === 1 ? 'cancelled' : 'rejected', pc_id: p.pc_id, reason: Number(x.cancelled) === 1 ? null : '이미 처리된 요청' } }];\nif (Number(x.applied) === 1) return [{ json: { ...base, status: 'applied', pc_id: p.pc_id, before: p.before, after: p.after,\n  public_log: `정책 변경 · ${p.display_name || '승인자'} · ${p.category.name} ${p.label} ${p.before} → ${p.after}`, notes: ['다음 점검부터 반영됩니다.'] } }];\nreturn [{ json: { ...base, status: Number(x.expired) === 1 ? 'expired' : 'rejected', pc_id: p.pc_id, reason: Number(x.expired) === 1 ? '확인 시간(15분)이 지났다 — /정책 변경 을 다시' : '이미 처리된 요청' } }];\n"
+      },
+      "name": "변경 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "id": "71040000-0000-4000-8000-000000000009"
+    }
+  ],
+  "connections": {
+    "변경 입력": {
+      "main": [
+        [
+          {
+            "node": "정책 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "정책 읽기": {
+      "main": [
+        [
+          {
+            "node": "카테고리 이름",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "카테고리 이름": {
+      "main": [
+        [
+          {
+            "node": "변경 계획",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "변경 계획": {
+      "main": [
+        [
+          {
+            "node": "변경 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "변경 가르기": {
+      "main": [
+        [
+          {
+            "node": "요청 기록",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "확인 반영",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "취소 기록",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "변경 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "요청 기록": {
+      "main": [
+        [
+          {
+            "node": "변경 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "확인 반영": {
+      "main": [
+        [
+          {
+            "node": "변경 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "취소 기록": {
+      "main": [
+        [
+          {
+            "node": "변경 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60
+  }
+}

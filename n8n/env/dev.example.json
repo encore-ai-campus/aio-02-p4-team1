@@ -1,0 +1,62 @@
+{
+  "_comment": "예시 파일이다. n8n/env/dev.json 로 복사한 뒤, 자기 n8n 화면에서 만든 credential 의 ID 와 이름을 채운다. 실제 파일은 커밋하지 않는다.",
+  "vars": {
+    "LLM_MAIN_PROVIDER": "anthropic",
+    "LLM_MAIN_MODEL": "claude-opus-5-5",
+    "LLM_LIGHT_MODEL": "claude-haiku-5-5",
+    "LLM_SUB_PROVIDER": "openai",
+    "LLM_SUB_MODEL": "gpt-4.1-mini",
+    "LLM_JUDGE_PROVIDER": "openai",
+    "LLM_RESPONSES_API": false,
+    "EMBED_MODEL": "text-embedding-3-small",
+    "EMBED_DIM": 1536,
+    "KB_STRATEGY": "article",
+    "KB_TOP_K": 5,
+    "KB_MIN_SCORE": 0.15,
+    "MAX_ITERATIONS": 6,
+    "MAX_CLARIFY": 2,
+    "SMOKE_BAD_MODEL": "claude-does-not-exist",
+    "ENV_NAME": "dev",
+    "QNA_CHANNEL_ID": "",
+    "ORDER_CHANNEL_ID": "",
+    "ODOO_URL": "http://erpilot-team-web-1:8069",
+    "ODOO_DB": "erpilot_demo"
+  },
+  "credentials": {
+    "llm_anthropic": {
+      "type": "anthropicApi",
+      "id": "",
+      "name": "Anthropic - dev"
+    },
+    "llm_openai": {
+      "type": "openAiApi",
+      "id": "",
+      "name": "OpenAI - dev"
+    },
+    "db": {
+      "type": "postgres",
+      "id": "",
+      "name": "Postgres pyeon - dev"
+    },
+    "debug_auth": {
+      "type": "httpHeaderAuth",
+      "id": "",
+      "name": "Debug Header Auth - dev"
+    },
+    "bot_auth": {
+      "type": "httpHeaderAuth",
+      "id": "",
+      "name": "Bot Header Auth - dev"
+    },
+    "discord_bot": {
+      "type": "httpHeaderAuth",
+      "id": "",
+      "name": "Discord Bot - dev"
+    },
+    "odoo": {
+      "type": "httpHeaderAuth",
+      "id": "",
+      "name": "Odoo - dev"
+    }
+  }
+}

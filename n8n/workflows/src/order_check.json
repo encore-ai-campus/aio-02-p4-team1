@@ -1,0 +1,464 @@
+{
+  "name": "발주 점검 (order_check)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "trigger_kind"
+            },
+            {
+              "name": "requested_by"
+            }
+          ]
+        }
+      },
+      "name": "점검 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "72500000-0000-4000-8000-000000000001",
+      "notes": "[N-25] 발주 점검 — order_main(/발주점검) · order_schedule(09:00)이 부른다. trigger_kind = schedule · manual, requested_by = 실행자 Discord ID(세션 · 정기면 비움)"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH busy AS (SELECT batch_id, created_at FROM order_batch WHERE status = 'running' AND created_at > now() - interval '15 minutes' ORDER BY created_at DESC LIMIT 1), d AS (SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYYMMDD') AS ymd), seq AS (SELECT coalesce(max(substring(o.batch_id from '^B-[0-9]{8}-([0-9]+)$')::int), 0) + 1 AS n FROM d LEFT JOIN order_batch o ON o.batch_id LIKE 'B-' || d.ymd || '-%'), ins AS (INSERT INTO order_batch (batch_id, trigger_kind, requested_by, as_of, status, n8n_execution_id)  SELECT 'B-' || d.ymd || '-' || lpad(seq.n::text, 2, '0'), $1::text, nullif($2::text, ''), now(), 'running', $3::text FROM d, seq  WHERE NOT EXISTS (SELECT 1 FROM busy) RETURNING batch_id, as_of) SELECT json_build_object('batch', (SELECT row_to_json(ins) FROM ins), 'busy', (SELECT row_to_json(busy) FROM busy)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.trigger_kind || 'manual', $json.requested_by || '', $execution.id ] }}"
+        }
+      },
+      "name": "배치 시작",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "id": "72500000-0000-4000-8000-000000000002",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "F-003 ① 배치 ID B-YYYYMMDD-NN · 진행 중. 15분 안에 시작한 진행 중 배치가 있으면 만들지 않는다(F-002 예외)"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.x && $json.x.batch ? 0 : 1 }}"
+      },
+      "name": "시작 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "72500000-0000-4000-8000-000000000003",
+      "notes": "0 새 배치 · 1 진행 중인 점검 있음 → 결과"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_odoo_fetch@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "batch_id": "={{ $('배치 시작').first().json.x.batch.batch_id }}",
+            "as_of": "",
+            "period_from": "",
+            "period_to": "",
+            "analysis_days": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "batch_id",
+              "displayName": "batch_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "as_of",
+              "displayName": "as_of",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "period_from",
+              "displayName": "period_from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "period_to",
+              "displayName": "period_to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "analysis_days",
+              "displayName": "analysis_days",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[TOOL-101] 수집",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        -100
+      ],
+      "id": "72500000-0000-4000-8000-000000000004",
+      "notes": "TOOL-101 odoo_fetch_inputs (F-004)"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ ['ok', 'partial'].includes($json.status) ? 0 : 1 }}"
+      },
+      "name": "수집 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        -100
+      ],
+      "id": "72500000-0000-4000-8000-000000000005",
+      "notes": "0 수집됨(부분 실패 포함 — 상품별 검토 필요는 F-012) · 1 수집 실패 → 실패 기록"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:order_engine@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "batch_id": "={{ $('배치 시작').first().json.x.batch.batch_id }}",
+            "fetch_json": "={{ JSON.stringify($json) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "batch_id",
+              "displayName": "batch_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "fetch_json",
+              "displayName": "fetch_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[TOOL-102] 엔진",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        -200
+      ],
+      "id": "72500000-0000-4000-8000-000000000006",
+      "notes": "TOOL-102 order_engine (F-005 ~ F-012)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 저장 준비 — F-020(배치 · 상품별 결과) · F-017(승인 요청 1회용) · F-003(이전 계획 대체)의 입력을 만든다\n// batch_item = 엔진 결과(F-005 ~ F-012) 상품별 사본 — 이후 /근거 · 예상 이슈(TOOL-004 · 005)가 다시 계산하지 않고 읽는다\n// profit_table 에 공급처(supplier_id)를 함께 둔다 — 전략 선택(F-016)이 추천 밖 상품을 넣을 때 쓴다\n// 승인 요청 줄 = 판정 '추천' 상품의 기본 전략 수량 · 금액 · 단가(엔진 원가) · 공급처(D-10 결정 23)\nconst e = $input.first().json || {};\nconst b = $('배치 시작').first().json.x.batch;\nconst ps = Array.isArray(e.products) ? e.products : [];\nconst rows = ps.map(p => ({ product_id: p.product_id, product_code: p.code || null, product_name: p.name, category_id: (p.pos_category_ids || [])[0] ?? null,\n  category_name: p.category || null, product_class: ['fresh', 'general', 'slow'].includes(p.product_class) ? p.product_class : null,\n  verdict: (p.verdict && p.verdict.verdict) || 'review', reason_code: p.verdict ? p.verdict.reason_code : 'undecided',\n  data_flags: p.flags || null, policy_applied: p.policy || null, forecast: p.forecast || null, simulation: p.future_stock || null,\n  profit_table: p.optimization ? { ...p.optimization, supplier_id: p.supplier ? p.supplier.partner_id : null } : null, strategies: p.strategies || null, default_qty: p.verdict && Number.isFinite(p.verdict.order_qty) ? p.verdict.order_qty : null }));\nconst rec = ps.filter(p => p.verdict && p.verdict.verdict === 'recommend' && Number(p.verdict.order_qty) > 0);\nconst lines = rec.map(p => ({ product_id: p.product_id, code: p.code, name: p.name, category: p.category, qty: p.verdict.order_qty, amount: p.verdict.order_amount,\n  unit_cost: (p.optimization && p.optimization.cost) || (p.supplier && p.supplier.unit_cost) || p.standard_cost || null,\n  supplier_id: p.supplier ? p.supplier.partner_id : null, strategy: p.verdict.strategy, warnings: p.policy_warnings || [] }));\nconst strat = (() => { const c = {}; for (const l of lines) c[l.strategy] = (c[l.strategy] || 0) + 1; return Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || 'bal'; })();\nconst total = Math.round(lines.reduce((s, l) => s + (Number(l.amount) || 0), 0));\nconst ar_id = `AR-${b.batch_id.slice(2)}-1`;   // AR-<배치 날짜>-<배치 번호>-<순번> (D-07)\nconst warn = lines.filter(l => l.warnings.length).map(l => ({ product_id: l.product_id, warnings: l.warnings }));\nconst summary = { verdict: e.verdict_summary || null, strategy_totals: e.strategy_totals || null, products: ps.length, default_strategy: strat,\n  approval_total: total, approval_lines: lines.length, engine_execution_id: e.n8n_execution_id || null };\nreturn [{ json: { ok: e.status === 'ok' || e.status === 'partial', engine_status: e.status, batch_id: b.batch_id, as_of: b.as_of, ar_id, strategy: strat, total,\n  rows_json: JSON.stringify(rows), lines_json: JSON.stringify(lines), warn_json: JSON.stringify(warn), summary_json: JSON.stringify(summary), tp_json: JSON.stringify(e.time_pattern || null),\n  products: ps.length, recommend: lines.length } }];\n"
+      },
+      "name": "저장 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -200
+      ],
+      "id": "72500000-0000-4000-8000-000000000007"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.ok ? 0 : 1 }}"
+      },
+      "name": "엔진 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1540,
+        -200
+      ],
+      "id": "72500000-0000-4000-8000-000000000008",
+      "notes": "0 계산됨 → 저장 · 1 엔진 실패 → 실패 기록"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH items AS (INSERT INTO batch_item (batch_id, product_id, product_code, product_name, category_id, category_name, product_class, verdict, reason_code,  data_flags, policy_applied, forecast, simulation, profit_table, strategies, default_qty)  SELECT $1::text, r.product_id, r.product_code, r.product_name, r.category_id, r.category_name, r.product_class, r.verdict, r.reason_code,  r.data_flags, r.policy_applied, r.forecast, r.simulation, r.profit_table, r.strategies, r.default_qty  FROM jsonb_to_recordset($2::jsonb) AS r(product_id int, product_code text, product_name text, category_id int, category_name text, product_class text,  verdict text, reason_code text, data_flags jsonb, policy_applied jsonb, forecast jsonb, simulation jsonb, profit_table jsonb, strategies jsonb, default_qty int) RETURNING 1), old_ar AS (UPDATE approval_request SET status = 'superseded' WHERE status = 'open' AND decision IS NULL AND batch_id <> $1::text RETURNING ar_id, batch_id, message_id), old_b AS (UPDATE order_batch SET status = 'superseded', superseded_by = $1::text, updated_at = now() WHERE batch_id IN (SELECT batch_id FROM old_ar) RETURNING batch_id, plan_message_id), ar AS (INSERT INTO approval_request (ar_id, batch_id, seq, created_reason, status, strategy, lines, total_amount, warnings)  SELECT $5::text, $1::text, 1, 'plan', 'open', $6::text, $7::jsonb, $8::numeric, $9::jsonb WHERE $10::boolean RETURNING ar_id), b AS (UPDATE order_batch SET status = 'posted', summary = $3::jsonb, time_pattern = $4::jsonb, updated_at = now() WHERE batch_id = $1::text RETURNING batch_id) SELECT json_build_object('items', (SELECT count(*) FROM items), 'ar', (SELECT ar_id FROM ar), 'posted', (SELECT count(*) FROM b), 'superseded', (SELECT coalesce(json_agg(u), '[]'::json) FROM (SELECT batch_id, plan_message_id, NULL::text AS message_id FROM old_b UNION ALL SELECT batch_id, NULL::text, message_id FROM old_ar WHERE message_id IS NOT NULL) u)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.batch_id, $json.rows_json, $json.summary_json, $json.tp_json, $json.ar_id, $json.strategy, $json.lines_json, $json.total, $json.warn_json, $json.recommend > 0 ] }}"
+        }
+      },
+      "name": "저장",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1760,
+        -300
+      ],
+      "id": "72500000-0000-4000-8000-000000000009",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "F-020 batch_item(상품별 엔진 결과) · F-003 이전 열린 계획 대체 · F-017 승인 요청(1회용) · 배치 posted — 한 문장(한 트랜잭션)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 계획 메시지 — F-015 · SCR-103(디자인 v1): 임베드 [승인 대기] · 요약 · 전략 비교 · 추천 상위 10 · 검토 필요(사유) · 발주 불필요 · footer(REG-023 · 024) · 버튼 2행\n// 숫자는 엔진 결과 그대로. 전략 비교 = 전략 버튼을 누르면 나오는 범위(추천 + 발주 불필요, 검토 필요 제외 — order_strategy 와 같은 규칙)\n// 아직 없는 것: [AI 요약](F-013) · 첨부 CSV · 상세 스레드 · 카테고리별 보기(F-056) · 수량 수정(F-016 ⑦)\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 2행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강). 카테고리별 보기 · 수량 수정은 22 · 26단계에서 추가\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: true })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst s = $('저장 준비').first().json; const saved = ($input.first().json || {}).x || {};\nconst e = $('[TOOL-102] 엔진').first().json; const trig = ($('점검 입력').first().json || {}).trigger_kind === 'schedule' ? '정기 점검' : '수동 점검';\nconst v = e.verdict_summary || {}; const ps = e.products || [];\nconst num = n => Number.isFinite(Number(n)) ? (Math.round(Number(n) * 10) / 10).toLocaleString('ko-KR') : '확인 불가';\nconst REASON = { fresh_no_expiry: '소비기한 정보 없음', slow_in_stock: '저회전 · 재고 있음', missing_required: '필수 항목 조회 실패', fetch_failed: '조회 실패', no_cost: '원가 없음',\n  reverse_margin: '역마진', strategy_order: '전략 순서 이상', default_na: '기본 전략 없음', exception_unknown: '예외 확인 필요', verifier_failed: '설명 검증 실패' };\nconst vd = p => (p.verdict && p.verdict.verdict) || 'review';\nconst T = { cons: {}, bal: {}, aggr: {} };\nfor (const p of ps) { if (!['recommend', 'none'].includes(vd(p))) continue;\n  for (const k of ['cons', 'bal', 'aggr']) { let st = p.strategies && p.strategies[k]; if ((!st || !Number.isFinite(Number(st.q))) && vd(p) === 'recommend') st = p.strategies && p.strategies.bal; if (!st) continue;\n    const t = T[k]; t.amount = (t.amount || 0) + (Number(st.q) > 0 ? Number(st.amount) || 0 : 0); for (const f of ['profit', 'revenue', 'waste', 'unmet']) t[f] = (t[f] || 0) + (Number(st[f]) || 0); } }\nconst L = [`배치 \\`${s.batch_id}\\` · ${trig} · 승인 대기`, '', '**요약**',\n  `추천 **${v.recommend ?? 0}종** · 검토 필요 **${v.review ?? 0}종** · 발주 불필요 **${v.none ?? 0}종**`,\n  `합계(기본 추천 · 정책: ${SN[s.strategy] || s.strategy}) **${won(s.total)}**`, '', '**전략 비교** (버튼을 누르면 적용되는 범위 · 검토 필요 제외)'];\nfor (const k of ['cons', 'bal', 'aggr']) { const t = T[k]; L.push(`${SN[k]}  **${won(t.amount)}** · 기대이익 ${won(t.profit)}`, `└ 예상 매출 ${won(t.revenue)} · 폐기 ${num(t.waste)}개 · 미충족 ${num(t.unmet)}개`); }\nconst rec = ps.filter(p => vd(p) === 'recommend' && p.verdict.order_qty > 0).sort((a, b) => (b.verdict.order_amount || 0) - (a.verdict.order_amount || 0));\nconst q = (p, k) => { const x = p.strategies && p.strategies[k]; return x && Number.isFinite(Number(x.q)) ? x.q : '-'; };\nL.push('', `**추천** (상위 ${Math.min(10, rec.length)}종 · 금액 순${rec.length > 10 ? ` — 외 ${rec.length - 10}종` : ''})`);\nconst base = Date.parse(kstDate(s.as_of).slice(0, 10));   // 기준일(KST) — 품절 시점을 D+n 으로(디자인 SCR-103)\nconst dplus = lab => { if (!lab) return ['확인 불가', false]; const m = /^(\\d{4}-\\d{2}-\\d{2})/.exec(String(lab)); if (!m) return [String(lab), false];\n  const n = Math.round((Date.parse(m[1]) - base) / 864e5); return [`D+${n}`, n <= 1]; };\nif (rec.length) for (const p of rec.slice(0, 10)) { const [so, soon] = dplus(p.future_stock && p.future_stock.stockout_label);\n  L.push(`${p.name} · ${p.category || '-'} · 보수 ${q(p, 'cons')} · 균형 ${q(p, 'bal')} · 공격 ${q(p, 'aggr')} · 예상 수요 ${num(p.optimization && p.optimization.lambda_sum)}개 · 품절 ${so}${soon ? ' (임박)' : ''}`); }\nelse L.push('오늘은 추천 발주가 없습니다.');\nconst rv = ps.filter(p => vd(p) === 'review');\nif (rv.length) { L.push('', `**검토 필요** (사유 포함${rv.length > 5 ? ` — 외 ${rv.length - 5}종` : ''})`);\n  for (const p of rv.slice(0, 5)) L.push(`${p.name} · ${REASON[p.verdict && p.verdict.reason_code] || (p.verdict && p.verdict.reason_code) || '확인 필요'}`); }\nL.push('', '**발주 불필요**', `${v.none ?? 0}종`);\nconst sup = [...new Set((saved.superseded || []).map(x => x.batch_id))];\nif (sup.length) L.push('', `-# 이전 계획 ${sup.join(', ')} 은 이 계획으로 대체되었습니다.`);\nconst embed = { title: `[승인 대기] 발주 계획 · ${kstDate(s.as_of)}`, description: clip(L.join('\\n'), 4000), color: COLOR.info, footer: { text: FOOT_RULE } };\nconst components = s.recommend ? orderButtons(s.ar_id, null) : [];\nreturn [{ json: { payload: { embeds: [embed], components, allowed_mentions: { parse: [] } }, superseded: saved.superseded || [] } }];\n"
+      },
+      "name": "계획 메시지",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -300
+      ],
+      "id": "72500000-0000-4000-8000-000000000010"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE order_batch SET status = 'failed', updated_at = now() WHERE batch_id = $1::text AND status = 'running' RETURNING batch_id;",
+        "options": {
+          "queryReplacement": "={{ [ $('배치 시작').first().json.x.batch.batch_id ] }}"
+        }
+      },
+      "name": "실패 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1760,
+        100
+      ],
+      "id": "72500000-0000-4000-8000-000000000012",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "배치 failed — 이전 계획은 그대로 유효(F-003 결정 11)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 점검 결과 — 단일 출구. status: posted(계획 준비됨 — 게시는 부르는 쪽 order_main · order_schedule 이 한다) · in_progress(진행 중인 점검 있음) · fetch_failed · failed\nconst st = $('배치 시작').first().json.x || {};\nif (!st.batch) return [{ json: { status: 'in_progress', busy: st.busy, text: `진행 중인 점검이 있습니다(시작 ${st.busy ? new Date(Date.parse(st.busy.created_at) + 9 * 3600e3).toISOString().slice(11, 16) : '-'}).` } }];\nconst b = st.batch;\nif ($('계획 메시지').isExecuted) { const m = $('계획 메시지').first().json; const s = $('저장 준비').first().json;\n  return [{ json: { status: 'posted', batch_id: b.batch_id, ar_id: s.recommend ? s.ar_id : null, recommend: s.recommend, total: s.total, payload: m.payload, superseded: m.superseded } }]; }\nconst f = $('[TOOL-101] 수집').isExecuted ? $('[TOOL-101] 수집').first().json : {};\nconst e = $('[TOOL-102] 엔진').isExecuted ? $('[TOOL-102] 엔진').first().json : {};\nconst why = f.status && !['ok', 'partial'].includes(f.status) ? `ERP 수집 ${f.status}${f.error ? ': ' + f.error : ''}` : e.status && e.status !== 'ok' ? `엔진 ${e.status}` : '저장 실패';\nreturn [{ json: { status: f.status && !['ok', 'partial'].includes(f.status) ? 'fetch_failed' : 'failed', batch_id: b.batch_id, error: why,\n  text: `발주 점검을 끝내지 못했습니다(${why}). 이전 계획은 그대로 유효합니다.` } }];\n"
+      },
+      "name": "점검 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        0
+      ],
+      "id": "72500000-0000-4000-8000-000000000011"
+    }
+  ],
+  "connections": {
+    "점검 입력": {
+      "main": [
+        [
+          {
+            "node": "배치 시작",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "배치 시작": {
+      "main": [
+        [
+          {
+            "node": "시작 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "시작 가르기": {
+      "main": [
+        [
+          {
+            "node": "[TOOL-101] 수집",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "점검 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[TOOL-101] 수집": {
+      "main": [
+        [
+          {
+            "node": "수집 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "수집 가르기": {
+      "main": [
+        [
+          {
+            "node": "[TOOL-102] 엔진",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "실패 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[TOOL-102] 엔진": {
+      "main": [
+        [
+          {
+            "node": "저장 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "저장 준비": {
+      "main": [
+        [
+          {
+            "node": "엔진 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "엔진 가르기": {
+      "main": [
+        [
+          {
+            "node": "저장",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "실패 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "저장": {
+      "main": [
+        [
+          {
+            "node": "계획 메시지",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "계획 메시지": {
+      "main": [
+        [
+          {
+            "node": "점검 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "실패 기록": {
+      "main": [
+        [
+          {
+            "node": "점검 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300
+  }
+}

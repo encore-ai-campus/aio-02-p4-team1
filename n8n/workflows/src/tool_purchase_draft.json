@@ -1,0 +1,503 @@
+{
+  "name": "툴 · Odoo 발주 초안 (tool_purchase_draft)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "ar_id"
+            },
+            {
+              "name": "discord_user_id"
+            },
+            {
+              "name": "approver_name"
+            },
+            {
+              "name": "channel_id"
+            }
+          ]
+        }
+      },
+      "name": "초안 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "71030000-0000-4000-8000-000000000001",
+      "notes": "TOOL-103 create_purchase_draft (F-019). 쓰기 툴 — LLM 에 노출하지 않는다(D-10 결정 3). ar_id = 버튼 custom_id, discord_user_id · approver_name · channel_id = 세션(서명 봉투). 권한은 N-28 이 can_approve 로 먼저 거른다"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT json_build_object('ar', (SELECT row_to_json(a) FROM approval_request a WHERE a.ar_id = $1::text), 'batch_status', (SELECT b.status FROM order_batch b JOIN approval_request a ON a.batch_id = b.batch_id WHERE a.ar_id = $1::text), 'drafts', (SELECT coalesce(json_agg(row_to_json(d) ORDER BY d.supplier_id), '[]'::json) FROM purchase_draft d WHERE d.ar_id = $1::text)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.ar_id || '' ] }}"
+        }
+      },
+      "name": "승인 요청 읽기",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "id": "71030000-0000-4000-8000-000000000002",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "approval_request · 배치 상태 · 이 승인 요청의 purchase_draft 기록"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 조건 확인 — TOOL-103 create_purchase_draft (F-019). 쓰기 툴 — LLM 에 노출하지 않는다(D-10 결정 3). 입력은 버튼(N-28)이 채운다\n// 조건(D-10 TOOL-103): 승인 요청이 있다 · 결정 = approved · 대체되지 않음 · 재검증 통과(revalidation.result = 'pass', F-018)\n//                     · 결정한 사람 = 지금 실행자(session discord_user_id, 결정 24) · 모든 줄에 공급처 · 단가(결정 23)\n// 권한(점주 · 지정 승인자)은 봇이 서명 봉투의 can_approve 로 판정해 N-28 이 먼저 거른다(D-10 3.3절). 여기서 다시 계산하지 않는다\n// 멱등 키 = ar_id. 공급처별로 purchase_draft(ar_id, supplier_id) UNIQUE 가 두 번 쓰기를 막는다\nconst inp = $('초안 입력').first().json;\nconst x = ($input.first().json || {}).x || {};\nconst ar = x.ar; const reasons = [];\nconst arId = String(inp.ar_id || '').trim(); const who = String(inp.discord_user_id || '').trim();\nif (!arId) reasons.push('ar_id 없음');\nif (!who) reasons.push('실행자(discord_user_id) 없음 — 세션에서만 받는다');\nif (arId && !ar) reasons.push(`승인 요청 없음: ${arId}`);\nif (ar) {\n  if (ar.decision !== 'approved') reasons.push(`승인되지 않음(decision = ${ar.decision ?? '없음'})`);\n  if (ar.status === 'superseded') reasons.push('대체된 승인 요청');\n  if (!ar.revalidation || ar.revalidation.result !== 'pass') reasons.push('재검증 통과 기록 없음(F-018)');\n  if (who && ar.decided_by && ar.decided_by !== who) reasons.push('결정한 사람과 실행자가 다르다');\n}\nconst lines = (ar && Array.isArray(ar.lines) ? ar.lines : []).filter(l => Number(l.qty) > 0);\nif (ar && !lines.length) reasons.push('발주 수량이 있는 줄이 없다');\nconst bad = lines.filter(l => !(Number(l.supplier_id) > 0) || !(Number(l.unit_cost) > 0));\nif (bad.length) reasons.push(`공급처 · 단가 없는 줄 ${bad.length}개(상품 ${bad.slice(0, 5).map(l => l.product_id).join(', ')}) — 만들지 않는다`);\nconst origin = ar ? `편AI점 ${ar.batch_id} ${ar.ar_id}` : null;   // 출처 참조 — Odoo 에서 이 문자열 그대로(=)로 찾는다. ilike 는 AR-..-1 이 AR-..-10 에 걸린다\nconst groups = {};\nfor (const l of lines) { const s = Number(l.supplier_id); (groups[s] = groups[s] || []).push(l); }\nconst done = new Set((x.drafts || []).filter(d => d.status === 'created').map(d => Number(d.supplier_id)));\nconst need = Object.keys(groups).map(Number).filter(s => !done.has(s));\nconst ok = reasons.length === 0;\nreturn [{ json: { ok, reasons, ar_id: arId, batch_id: ar ? ar.batch_id : null, origin, groups, need, existing: x.drafts || [], batch_status: x.batch_status,\n  req_search: { domain: [['origin', '=', origin || '-']], fields: ['id', 'name', 'partner_id', 'state', 'origin'], context: { active_test: false } } } }];\n"
+      },
+      "name": "조건 확인",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "71030000-0000-4000-8000-000000000003"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ !$json.ok ? 2 : $json.need.length ? 0 : 1 }}"
+      },
+      "name": "조건 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "71030000-0000-4000-8000-000000000004",
+      "notes": "0 조건 통과 · 만들 공급처 있음 → Odoo 확인부터 · 1 전 공급처 이미 created → Odoo 를 부르지 않고 결과 정리(승인 요청 마감만) · 2 조건 미충족(rejected) → 결과"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/purchase.order/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req_search) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "기존 초안 확인",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        -100
+      ],
+      "id": "71030000-0000-4000-8000-000000000005",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// 생성 계획 — ① 이미 만든 초안을 Odoo(출처 참조)에서 먼저 확인한다(REQ-023). DB 기록이 없거나 'creating'(응답 불확실)이어도 Odoo 에 있으면 그것을 쓴다\nconst c = $('조건 확인').first().json;\nconst res = $input.first().json || {};\nlet rows = null, err = null;\ntry { const raw = res.body ?? res.data; const b = typeof raw === 'string' ? JSON.parse(raw) : raw; if (Array.isArray(b)) rows = b; else err = (b && (b.message || b.name)) || 'Odoo 응답 형식 오류'; }\ncatch (e) { err = `Odoo 응답 해석 실패: ${e.message}`; }\nif (rows === null) return [{ json: { ...c, ok: false, reasons: [`기존 초안 확인 실패 — 만들지 않는다(확인부터 다시): ${err}`], recovered: [], to_create: [] } }];\nconst found = new Map();\nfor (const r of rows) if (r.state !== 'cancel') found.set(Array.isArray(r.partner_id) ? r.partner_id[0] : r.partner_id, { id: r.id, name: r.name });\nconst recovered = c.need.filter(s => found.has(s)).map(s => ({ supplier_id: s, odoo_po_id: found.get(s).id, odoo_po_name: found.get(s).name }));\nconst to_create = c.need.filter(s => !found.has(s));\nreturn [{ json: { ...c, recovered, to_create, claim_rows: to_create.map(s => ({ supplier_id: s })) } }];\n"
+      },
+      "name": "생성 계획",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ],
+      "id": "71030000-0000-4000-8000-000000000006"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH rec AS ( INSERT INTO purchase_draft (ar_id, batch_id, supplier_id, odoo_po_id, odoo_po_name, status)  SELECT $1::text, $2::text, r.supplier_id, r.odoo_po_id, r.odoo_po_name, 'created' FROM json_to_recordset($3::json) AS r(supplier_id int, odoo_po_id int, odoo_po_name text)  ON CONFLICT (ar_id, supplier_id) DO UPDATE SET status = 'created', odoo_po_id = EXCLUDED.odoo_po_id, odoo_po_name = EXCLUDED.odoo_po_name, error = 'Odoo 에서 기존 초안 확인(복구)'  RETURNING supplier_id), claim AS ( INSERT INTO purchase_draft (ar_id, batch_id, supplier_id, status)  SELECT $1::text, $2::text, r.supplier_id, 'creating' FROM json_to_recordset($4::json) AS r(supplier_id int)  ON CONFLICT (ar_id, supplier_id) DO UPDATE SET status = 'creating', error = NULL, created_at = now()  WHERE purchase_draft.status = 'failed' OR (purchase_draft.status = 'creating' AND purchase_draft.created_at < now() - interval '60 seconds')  RETURNING supplier_id) SELECT json_build_object('recovered', (SELECT coalesce(json_agg(supplier_id), '[]'::json) FROM rec), 'claimed', (SELECT coalesce(json_agg(supplier_id), '[]'::json) FROM claim)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.ar_id, $json.batch_id, JSON.stringify($json.recovered), JSON.stringify($json.claim_rows) ] }}"
+        }
+      },
+      "name": "선점 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        -100
+      ],
+      "id": "71030000-0000-4000-8000-000000000007",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "Odoo 에 이미 있는 초안 = created 로 복구 · 만들 공급처 = 'creating' 선점(UNIQUE(ar_id, supplier_id)). failed · 60초 지난 creating 만 다시 선점"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 생성 본문 — 선점(claim)에 성공한 공급처만 만든다. 선점 못 한 공급처 = 다른 실행이 지금 만드는 중(60초 안) → 이번에는 건드리지 않는다\n// 초안 = purchase.order draft. 줄 단가는 승인 내역의 unit_cost 를 그대로 넣는다(외부 API 생성은 화면 onchange 가 돌지 않아 비우면 0 이 된다)\n// 메모(note) = 승인자 표시명 · 승인 시각 · 정책 경고 내역(F-019 ②)\nconst p = $('생성 계획').first().json; const inp = $('초안 입력').first().json;\nconst claimed = (($input.first().json || {}).x || {}).claimed || [];\nconst ar = $('승인 요청 읽기').first().json.x.ar;\nconst esc = s => String(s ?? '').replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));\nconst kst = t => t ? new Date(Date.parse(t) + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ') + ' KST' : '-';\nconst warn = Array.isArray(ar.warnings) && ar.warnings.length ? ar.warnings.map(w => `${esc(w.item || w.code || '')} 기준 ${esc(w.limit ?? '')} · 입력 ${esc(w.value ?? '')}`).join('<br/>') : '없음';\nconst note = `<p>편AI점 발주 승인 ${esc(ar.ar_id)} (배치 ${esc(ar.batch_id)} · 전략 ${esc(ar.strategy || '-')})</p>`\n  + `<p>승인자: ${esc(inp.approver_name || ar.decided_by)} · 승인 시각: ${kst(ar.decided_at)}</p><p>정책 경고: ${warn}</p>`;\nconst vals_list = claimed.map(s => ({ partner_id: s, origin: p.origin, note,\n  order_line: p.groups[s].map(l => [0, 0, { product_id: Number(l.product_id), product_qty: Number(l.qty), price_unit: Number(l.unit_cost), ...(l.product_name ? { name: String(l.product_name) } : {}) }]) }));\nreturn [{ json: { claimed, vals_list, req_create: { vals_list } } }];\n"
+      },
+      "name": "생성 본문",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -100
+      ],
+      "id": "71030000-0000-4000-8000-000000000008"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.claimed.length ? 0 : 1 }}"
+      },
+      "name": "생성 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1760,
+        -100
+      ],
+      "id": "71030000-0000-4000-8000-000000000009",
+      "notes": "0 선점한 공급처 있음 → 생성 · 1 없음(복구만 · 다른 실행이 생성 중) → 결과 정리"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/purchase.order/create",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req_create) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "Odoo 초안 생성",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        -200
+      ],
+      "id": "71030000-0000-4000-8000-000000000010",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "notes": "재시도 없음 — 쓰기는 응답이 불확실해도 다시 보내지 않는다(REQ-023). 다음 노드가 Odoo 를 다시 읽어 실제로 생겼는지 본다"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/purchase.order/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('조건 확인').first().json.req_search) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "초안 다시 읽기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        -200
+      ],
+      "id": "71030000-0000-4000-8000-000000000011",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// 결과 정리 — Odoo 를 다시 읽어 실제로 생긴 초안을 기준으로 기록한다. 생성 응답이 시간 초과여도 Odoo 에 있으면 created\n// 생성 응답이 명확한 오류(4xx · 5xx 본문)면 failed(다음 버튼에서 다시 선점 가능), 응답이 불확실하고 Odoo 에도 없으면 creating 유지 + uncertain\n// — 다시 쓰지 않는다. 다음 호출이 ① 확인부터 한다(REQ-023 · F-019 예외 처리)\nconst p = $('생성 계획').isExecuted ? $('생성 계획').first().json : $('조건 확인').first().json;\nconst body = $('생성 본문').isExecuted ? $('생성 본문').first().json : { claimed: [] };\nconst created = $('Odoo 초안 생성').isExecuted ? $('Odoo 초안 생성').first().json : null;\nconst reread = $('초안 다시 읽기').isExecuted ? $('초안 다시 읽기').first().json : null;\nconst parse = r => { if (!r) return null; try { const raw = r.body ?? r.data; return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return null; } };\nconst now = new Map();\nconst rr = parse(reread);\nif (Array.isArray(rr)) for (const r of rr) if (r.state !== 'cancel') now.set(Array.isArray(r.partner_id) ? r.partner_id[0] : r.partner_id, { id: r.id, name: r.name });\nconst code = created ? Number(created.statusCode) : null;\nconst cb = parse(created);\nconst definiteError = created && code >= 400 && code < 600;\nconst errText = definiteError ? String((cb && (cb.message || cb.name)) || `HTTP ${code}`).slice(0, 300) : (created && !code ? String(created.error && created.error.message || '응답 없음(시간 초과 · 연결 끊김)').slice(0, 300) : null);\nconst upd = body.claimed.map(s => now.has(s)\n  ? { supplier_id: s, status: 'created', odoo_po_id: now.get(s).id, odoo_po_name: now.get(s).name, error: null }\n  : definiteError ? { supplier_id: s, status: 'failed', odoo_po_id: null, odoo_po_name: null, error: errText }\n  : { supplier_id: s, status: 'creating', odoo_po_id: null, odoo_po_name: null, error: `uncertain: ${errText || 'Odoo 에서 초안을 찾지 못함'}` });\nreturn [{ json: { upd, all_suppliers: Object.keys(p.groups).map(Number) } }];\n"
+      },
+      "name": "결과 정리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        -100
+      ],
+      "id": "71030000-0000-4000-8000-000000000012"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH inp AS (SELECT * FROM json_to_recordset($2::json) AS r(supplier_id int, status text, odoo_po_id int, odoo_po_name text, error text)), allsup AS (SELECT (j)::int AS supplier_id FROM json_array_elements_text($3::json) AS j), u AS (UPDATE purchase_draft d SET status = i.status, odoo_po_id = i.odoo_po_id, odoo_po_name = i.odoo_po_name, error = i.error  FROM inp i WHERE d.ar_id = $1::text AND d.supplier_id = i.supplier_id RETURNING d.*), keep AS (SELECT d.* FROM purchase_draft d WHERE d.ar_id = $1::text AND d.supplier_id NOT IN (SELECT supplier_id FROM inp)), fin AS (SELECT count(*) AS ok_n FROM (SELECT supplier_id FROM keep WHERE status = 'created' UNION SELECT supplier_id FROM inp WHERE status = 'created') z  WHERE z.supplier_id IN (SELECT supplier_id FROM allsup)), ar AS (UPDATE approval_request a SET status = 'used' FROM fin WHERE a.ar_id = $1::text AND fin.ok_n = (SELECT count(*) FROM allsup) AND a.status = 'open' RETURNING a.batch_id), b AS (UPDATE order_batch o SET status = 'drafted', updated_at = now() FROM ar WHERE o.batch_id = ar.batch_id RETURNING o.batch_id) SELECT json_build_object('updated', (SELECT count(*) FROM u), 'ar_used', (SELECT count(*) FROM ar), 'batch_drafted', (SELECT count(*) FROM b), 'drafts', (SELECT coalesce(json_agg(row_to_json(z) ORDER BY z.supplier_id), '[]'::json) FROM (SELECT * FROM u UNION ALL SELECT * FROM keep) z)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $('조건 확인').first().json.ar_id, JSON.stringify($json.upd), JSON.stringify($json.all_suppliers) ] }}"
+        }
+      },
+      "name": "결과 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2640,
+        -100
+      ],
+      "id": "71030000-0000-4000-8000-000000000013",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "purchase_draft 상태 · 초안 번호. 전 공급처 created 면 approval_request.status = used · order_batch.status = drafted"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 초안 결과 — 단일 출구. status: created(전 공급처 초안 있음) · partial(일부 실패 · 불확실) · failed · in_progress(다른 실행이 만드는 중) · rejected(조건 미충족) · check_failed(Odoo 확인 실패 — 만들지 않음)\n// reused = 이번 호출 전에 이미 있던 초안(같은 승인으로 두 번 만들지 않았다). 초안 번호를 원래 메시지에 표시하는 것은 N-28 · F-015 몫\nconst c = $('조건 확인').first().json;\nconst plan = $('생성 계획').isExecuted ? $('생성 계획').first().json : null;\nconst exist = c.existing.map(d => ({ supplier_id: d.supplier_id, po: d.odoo_po_name, odoo_po_id: d.odoo_po_id, status: d.status, how: 'reused', error: d.error }));\nif (!c.ok || (plan && !plan.ok))\n  return [{ json: { tool: 'create_purchase_draft', ar_id: c.ar_id, status: c.ok ? 'check_failed' : 'rejected', reasons: c.ok ? plan.reasons : c.reasons, drafts: exist, n8n_execution_id: $execution.id } }];\nconst groups = c.groups; const recoveredList = plan ? plan.recovered : [];\nconst x = $input.first().json.x || {};\nconst drafts = (x.drafts || []).filter(d => groups[d.supplier_id]);\nconst claimed = $('생성 본문').isExecuted ? $('생성 본문').first().json.claimed : [];\nconst before = new Set(c.existing.filter(d => d.status === 'created').map(d => Number(d.supplier_id)));\nconst recovered = new Set(recoveredList.map(r => r.supplier_id));\nconst view = drafts.map(d => ({ supplier_id: d.supplier_id, po: d.odoo_po_name, odoo_po_id: d.odoo_po_id, status: d.status,\n  how: before.has(d.supplier_id) ? 'reused' : recovered.has(d.supplier_id) ? 'recovered_from_odoo' : claimed.includes(d.supplier_id) ? 'created_now' : 'other_run', error: d.error }));\nconst n = Object.keys(groups).length; const ok = view.filter(v => v.status === 'created').length;\nconst status = ok === n ? 'created' : view.some(v => v.status === 'creating' && v.how === 'other_run') && !claimed.length ? 'in_progress' : ok > 0 ? 'partial' : 'failed';\nreturn [{ json: { tool: 'create_purchase_draft', ar_id: c.ar_id, batch_id: c.batch_id, origin: c.origin, status, suppliers: n, created: ok,\n  ar_used: x.ar_used === 1, batch_drafted: x.batch_drafted === 1, drafts: view, n8n_execution_id: $execution.id } }];\n"
+      },
+      "name": "초안 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        0
+      ],
+      "id": "71030000-0000-4000-8000-000000000014"
+    }
+  ],
+  "connections": {
+    "초안 입력": {
+      "main": [
+        [
+          {
+            "node": "승인 요청 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "승인 요청 읽기": {
+      "main": [
+        [
+          {
+            "node": "조건 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "조건 확인": {
+      "main": [
+        [
+          {
+            "node": "조건 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "조건 가르기": {
+      "main": [
+        [
+          {
+            "node": "기존 초안 확인",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "결과 정리",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "초안 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "기존 초안 확인": {
+      "main": [
+        [
+          {
+            "node": "생성 계획",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "생성 계획": {
+      "main": [
+        [
+          {
+            "node": "선점 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "선점 기록": {
+      "main": [
+        [
+          {
+            "node": "생성 본문",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "생성 본문": {
+      "main": [
+        [
+          {
+            "node": "생성 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "생성 가르기": {
+      "main": [
+        [
+          {
+            "node": "Odoo 초안 생성",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "결과 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Odoo 초안 생성": {
+      "main": [
+        [
+          {
+            "node": "초안 다시 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "초안 다시 읽기": {
+      "main": [
+        [
+          {
+            "node": "결과 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "결과 정리": {
+      "main": [
+        [
+          {
+            "node": "결과 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "결과 기록": {
+      "main": [
+        [
+          {
+            "node": "초안 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 120
+  }
+}

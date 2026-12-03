@@ -1,0 +1,601 @@
+{
+  "name": "문의 진입 (qna_main)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pyeon/qna",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "[N-01] 문의 진입",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000001",
+      "webhookId": "a0e00000-0000-4000-8000-0000000000dd",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:bot_auth@@"
+      },
+      "notes": "API-002. 봇이 봉투 v1 을 보낸다. 202 를 먼저 돌려주고 결과는 Discord REST 로 보낸다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [N-02] 봉투 확인 — LLM 없이 흐름을 가른다 (D-02 1절 · P-03 2.2절)\nconst QNA = '@@VAR:QNA_CHANNEL_ID@@';   // 비어 있으면(테스트 서버 연결 전) 채널을 가리지 않는다\nconst b = $input.first().json.body || {};\nconst bad = (m) => [{ json: { ok: false, http_status: 400, action: 'ignore',\n  response: { error: { code: 'BAD_ENVELOPE', message: m } } } }];\nif (b.v !== 1) return bad('v 가 1 이 아니다');\nfor (const k of ['request_id', 'kind', 'name', 'guild_id', 'channel_id', 'received_at'])\n  if (b[k] === undefined || b[k] === null || b[k] === '') return bad(`${k} 누락`);\nif (!b.user || !b.user.id) return bad('user.id 누락');\nlet action = 'ignore', question = '', thread_id = null;\nif (b.kind === 'command' && b.name === '문의') {\n  if (!b.interaction || !b.interaction.token) return bad('interaction 누락');\n  const inQna = !QNA || b.channel_id === QNA;\n  action = inQna ? 'command' : 'wrong_channel';\n  question = String((b.options || {})['질문'] || '').trim();\n} else if (b.kind === 'message' && b.name === 'thread_message' && b.parent_channel_id) {\n  if (!QNA || b.parent_channel_id === QNA) { action = 'thread'; thread_id = b.channel_id; question = String(b.text || '').trim(); }\n}\nif (action === 'thread' && !question) action = 'ignore';\nreturn [{ json: {\n  ok: true, http_status: 202, action,\n  response: { accepted: true, request_id: b.request_id, flow: 'qna' },\n  request_id: b.request_id, question, thread_id,\n  channel_id: b.channel_id, user_id: b.user.id, display_name: b.user.display_name || '',\n  app_id: b.interaction ? b.interaction.application_id : null,\n  itoken: b.interaction ? b.interaction.token : null,   // 15분 유효. 실행 기록 가림은 F-048 (증분 3)\n  received_at: b.received_at\n} }];"
+      },
+      "name": "[N-02] 봉투 확인",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": "={{ $json.http_status }}"
+        }
+      },
+      "name": "접수 응답",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        0
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000003"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 4,
+        "output": "={{ ({ command: 0, thread: 1, wrong_channel: 2 })[$('[N-02] 봉투 확인').first().json.action] ?? 3 }}"
+      },
+      "name": "흐름 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000004",
+      "notes": "0 /문의 · 1 스레드 후속 · 2 다른 채널 · 3 무시(봉투 오류 · 대상 아님 — 400/202 로 이미 응답함)"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://discord.com/api/v10/webhooks/{{ $('[N-02] 봉투 확인').first().json.app_id }}/{{ $('[N-02] 봉투 확인').first().json.itoken }}/messages/@original",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: '> ' + $('[N-02] 봉투 확인').first().json.question.slice(0, 1900), allowed_mentions: { parse: [] } }) }}"
+      },
+      "name": "질문 표시",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        -200
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000005",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "notes": "지연 응답(생각 중) 자리를 질문 인용으로 바꾼다 — 스레드를 달 메시지"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://discord.com/api/v10/channels/{{ $('[N-02] 봉투 확인').first().json.channel_id }}/messages/{{ $json.id }}/threads",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ name: $('[N-02] 봉투 확인').first().json.question.slice(0, 90) || '문의', auto_archive_duration: 1440 }) }}"
+      },
+      "name": "스레드 열기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        -200
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000006",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "notes": "SCR-203 세션 = 스레드. 스레드 ID 가 세션 ID 다"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "t1",
+              "name": "thread_id",
+              "value": "={{ $json.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "스레드 (명령)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1340,
+        -200
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000007"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "t2",
+              "name": "thread_id",
+              "value": "={{ $('[N-02] 봉투 확인').first().json.thread_id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "스레드 (후속)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1340,
+        0
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000008"
+    },
+    {
+      "parameters": {},
+      "name": "스레드 모음",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1560,
+        -100
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000009"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://discord.com/api/v10/channels/{{ $json.thread_id }}/messages",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: '답변 준비 중…', allowed_mentions: { parse: [] } }) }}"
+      },
+      "name": "답변 준비 중",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1780,
+        -100
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000010",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "notes": "SCR-203 로딩 표시 (스트리밍 없음)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:qna_core@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "message": "={{ $('[N-02] 봉투 확인').first().json.question }}",
+            "user_id": "={{ $('[N-02] 봉투 확인').first().json.user_id }}",
+            "thread_id": "={{ $('답변 준비 중').first().json.channel_id }}",
+            "channel": "qna"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "user_id",
+              "displayName": "user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "thread_id",
+              "displayName": "thread_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[N-05] 문의 처리",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2000,
+        -100
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000011"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 답변 전송 목록 — 첫 메시지는 \"답변 준비 중…\" 을 고치고, 나머지는 이어서 보낸다\nconst API = 'https://discord.com/api/v10';\nconst p = $input.first().json.discord_payload;\nconst wait = $('답변 준비 중').first().json;      // Discord 메시지 객체: id · channel_id(= 스레드)\nreturn p.messages.map((content, i) => ({ json: {\n  method: i === 0 ? 'PATCH' : 'POST',\n  url: i === 0 ? `${API}/channels/${wait.channel_id}/messages/${wait.id}` : `${API}/channels/${wait.channel_id}/messages`,\n  body: { content, allowed_mentions: p.allowed_mentions }\n} }));"
+      },
+      "name": "답변 전송 목록",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        -100
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000012"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "name": "답변 전송",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2440,
+        -100
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000013",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      }
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://discord.com/api/v10/webhooks/{{ $('[N-02] 봉투 확인').first().json.app_id }}/{{ $('[N-02] 봉투 확인').first().json.itoken }}/messages/@original",
+        "options": {}
+      },
+      "name": "처리 중 지우기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        200
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000014",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "notes": "다른 채널에서 쓴 /문의 — 공개 지연 응답을 지우고 요청자 전용 안내로 바꾼다"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://discord.com/api/v10/webhooks/{{ $('[N-02] 봉투 확인').first().json.app_id }}/{{ $('[N-02] 봉투 확인').first().json.itoken }}",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: '이 명령은 #QnA 채널에서 씁니다.', flags: 64, allowed_mentions: { parse: [] } }) }}"
+      },
+      "name": "채널 안내",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        200
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000015",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "notes": "SCR-002 (요청자 전용)"
+    },
+    {
+      "parameters": {},
+      "name": "전송 모음",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2660,
+        0
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000016"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "request_id",
+              "value": "={{ $('[N-02] 봉투 확인').first().json.request_id }}",
+              "type": "string"
+            },
+            {
+              "id": "e2",
+              "name": "action",
+              "value": "={{ $('[N-02] 봉투 확인').first().json.action }}",
+              "type": "string"
+            },
+            {
+              "id": "e3",
+              "name": "delivered",
+              "value": true,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "[N-10] 처리 끝",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2880,
+        0
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000017",
+      "notes": "단일 출구 (G-A4). 처리 기록(qna_turn)은 D-07 테이블이 생기면 여기서 남긴다"
+    }
+  ],
+  "connections": {
+    "[N-01] 문의 진입": {
+      "main": [
+        [
+          {
+            "node": "[N-02] 봉투 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-02] 봉투 확인": {
+      "main": [
+        [
+          {
+            "node": "접수 응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "접수 응답": {
+      "main": [
+        [
+          {
+            "node": "흐름 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "흐름 가르기": {
+      "main": [
+        [
+          {
+            "node": "질문 표시",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "스레드 (후속)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "처리 중 지우기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "질문 표시": {
+      "main": [
+        [
+          {
+            "node": "스레드 열기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "스레드 열기": {
+      "main": [
+        [
+          {
+            "node": "스레드 (명령)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "스레드 (명령)": {
+      "main": [
+        [
+          {
+            "node": "스레드 모음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "스레드 (후속)": {
+      "main": [
+        [
+          {
+            "node": "스레드 모음",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "스레드 모음": {
+      "main": [
+        [
+          {
+            "node": "답변 준비 중",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "답변 준비 중": {
+      "main": [
+        [
+          {
+            "node": "[N-05] 문의 처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-05] 문의 처리": {
+      "main": [
+        [
+          {
+            "node": "답변 전송 목록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "답변 전송 목록": {
+      "main": [
+        [
+          {
+            "node": "답변 전송",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "답변 전송": {
+      "main": [
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "처리 중 지우기": {
+      "main": [
+        [
+          {
+            "node": "채널 안내",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "채널 안내": {
+      "main": [
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "전송 모음": {
+      "main": [
+        [
+          {
+            "node": "[N-10] 처리 끝",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 180
+  }
+}

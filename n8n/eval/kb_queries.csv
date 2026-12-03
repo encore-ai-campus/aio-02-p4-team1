@@ -1,0 +1,27 @@
+qid,query,gold,kind
+KQ-01,손님이 카드 긁었는데 승인됐는지 모르겠어. 다시 결제해도 돼?,KB-PAY-01;KB-EQP-01,indirect
+KQ-02,계산대 열 때 시작 현금 확인하는 단계가 있어?,KB-PAY-01,detail
+KQ-03,손님이 어제 산 거 영수증 다시 뽑아달래,KB-RCP-01,paraphrase
+KQ-04,영수증을 손님 이메일로 보내 줘도 돼?,KB-RCP-01,indirect
+KQ-05,퇴근 전에 돈 세봤더니 시스템 금액이랑 안 맞아,KB-CLS-01,paraphrase
+KQ-06,계산대 마감은 어느 메뉴에서 해?,KB-CLS-01,direct
+KQ-07,손님이 반품하러 왔는데 포스에서 어떻게 처리해?,KB-RFD-01,paraphrase
+KQ-08,원래 결제 내역을 못 찾으면 환불은 어떻게 해?,KB-RFD-01,detail
+KQ-09,영수증 출력기 종이가 다 떨어졌어,KB-PRT-01,paraphrase
+KQ-10,프린터가 계속 안 나오는데 뜯어서 봐도 돼?,KB-PRT-01;KB-EQP-01,indirect
+KQ-11,기계가 에러 났을 때 선 뽑았다 꽂아도 돼?,KB-EQP-01,indirect
+KQ-12,몇 개 주문해야 할지 계산하는 방법 알려줘,KB-PUR-01,paraphrase
+KQ-13,AI가 만든 발주 초안은 어디서 확인하고 확정해?,KB-PUR-02,direct
+KQ-14,날짜 지난 우유가 진열대에 그대로 있어,KB-EXP-01,paraphrase
+KQ-15,버린 상품은 Odoo에 어떻게 기록해?,KB-EXP-02,paraphrase
+KQ-16,물건이 주문한 것보다 적게 왔어,KB-INS-01,paraphrase
+KQ-17,P00014 입고 부족 금액은 얼마야?,KB-INS-02,detail
+KQ-18,재고 실사할 때 Odoo 어느 메뉴로 들어가?,KB-CNT-01,direct
+KQ-19,손님이 산 지 일주일 된 제품 바꿔달라고 따지고 있어,KB-DSP-01,indirect
+KQ-20,학생 같아 보이는 손님이 맥주를 사려고 해,KB-YTH-01,indirect
+KQ-21,손님 전화번호를 디스코드에 적어둬도 돼?,KB-CUS-01,indirect
+KQ-22,다음 근무자한테 넘길 때 뭘 알려줘야 해?,KB-SHF-01,paraphrase
+KQ-23,CU 택배 접수한 거 취소하고 싶대,KB-DLV-01,direct
+KQ-24,GS 택배 받는 사람 번호를 잘못 썼대,KB-DLV-02,detail
+KQ-25,여기 판매 데이터가 실제 매장 실적이야?,KB-PRI-01,indirect
+KQ-26,매뉴얼에 없는 절차는 어떻게 답해야 해?,KB-PRI-02,indirect

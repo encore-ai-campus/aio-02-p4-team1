@@ -1,0 +1,301 @@
+{
+  "name": "툴 · 재고 조회 (tool_stock)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            }
+          ]
+        }
+      },
+      "name": "재고 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "70010000-0000-4000-8000-000000000001",
+      "notes": "TOOL-001 get_stock (F-033). LLM 툴(Call Workflow Tool 로 Agent 에 붙는다 — D-15). 읽기 전용 · 세션 입력 없음(매장 공용 데이터, D-10 0.1절). 입력은 D-10 2절 스키마의 LLM 입력만"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 요청 준비 — TOOL-001 get_stock (F-033). LLM 입력 query 하나(상품명 일부 · 카테고리명). 세션 입력 없음(재고는 매장 공용 데이터 — D-10 0.1절)\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst bare = s => String(s || '').replace(/^\\[[^\\]]*\\]\\s*/, '').trim().toLowerCase();\nconst b = $input.first().json || {};\nconst q = String(b.query ?? '').trim();\nconst errors = [];\nif (q.length < 1 || q.length > 50) errors.push('query 는 1 ~ 50자');\nreturn [{ json: { ok: !errors.length, errors, query: q, t0: Date.now(), as_of: new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00'),\n  req_cats: { domain: [['name', 'ilike', q || '-']], fields: ['id', 'name'], context: { lang: 'ko_KR' } } } }];\n"
+      },
+      "name": "요청 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "70010000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/pos.category/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req_cats) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "name": "카테고리 찾기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "70010000-0000-4000-8000-000000000003",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "notes": "읽기 — 일시 오류 1회 재시도. 실패는 결과 노드가 error 로 낸다(0 으로 바꾸지 않는다)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 상품 조건 — 카테고리 이름이 query 와 같으면(대소문자 무시) 카테고리 조회, 아니면 상품명 · 상품 코드 부분 일치\nconst ALLOW_ALL = false; const PRODUCT_FIELDS = ['id', 'display_name', 'default_code', 'pos_categ_ids', 'qty_available', 'free_qty'];\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst bare = s => String(s || '').replace(/^\\[[^\\]]*\\]\\s*/, '').trim().toLowerCase();\n// 상품 범위는 TOOL-101(F-004)과 같다: 판매 가능 · POS 판매 · 재고 관리 상품\nconst p = $('요청 준비').first().json;\nconst c = parse($input.first().json || {});\nconst cats = c.ok ? c.rows : [];\nconst all = ['전체', '매장 전체', 'all'].includes(p.query.toLowerCase());\nconst cat = cats.find(x => String(x.name).toLowerCase() === p.query.toLowerCase()) || null;\nconst PROD = [['sale_ok', '=', true], ['available_in_pos', '=', true], ['is_storable', '=', true]];\nconst mode = !p.ok ? 'invalid' : all && ALLOW_ALL ? 'all' : cat ? 'category' : 'product';\nconst domain = mode === 'category' ? [...PROD, ['pos_categ_ids', 'in', [cat.id]]] : mode === 'product' ? [...PROD, '|', ['name', 'ilike', p.query], ['default_code', 'ilike', p.query]] : [['id', '=', 0]];\nreturn [{ json: { mode, cat, cats_ok: c.ok, cats_error: c.ok ? null : c.error, cat_candidates: cats.slice(0, 5).map(x => ({ id: x.id, name: x.name })),\n  req_products: { domain, fields: PRODUCT_FIELDS, context: { lang: 'ko_KR' }, order: 'id', limit: mode === 'category' ? 2000 : 51 } } }];\n"
+      },
+      "name": "상품 조건",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "70010000-0000-4000-8000-000000000004"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/product.product/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req_products) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "name": "상품 찾기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "70010000-0000-4000-8000-000000000005",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "notes": "읽기 — 일시 오류 1회 재시도. 실패는 결과 노드가 error 로 낸다(0 으로 바꾸지 않는다)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 대상 결정 — 상품 1개면 그 상품, 여럿이면 이름이 정확히 같은 것, 아니면 후보(최대 5)로 되묻게 한다(F-042). 카테고리면 상품 전부(합계) + 판매 가능 재고가 적은 순 10개\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst bare = s => String(s || '').replace(/^\\[[^\\]]*\\]\\s*/, '').trim().toLowerCase();\nconst p = $('요청 준비').first().json; const f = $('상품 조건').first().json;\nconst r = parse($input.first().json || {});\nconst prods = r.ok ? r.rows : [];\nlet pick = [], candidates = [], status = 'ok';\nif (f.mode === 'category') pick = prods;\nelse if (f.mode === 'product') {\n  const exact = prods.filter(x => bare(x.display_name) === p.query.toLowerCase() || String(x.default_code || '').toLowerCase() === p.query.toLowerCase());\n  if (prods.length === 1) pick = prods; else if (exact.length === 1) pick = exact;\n  else if (prods.length > 1) { status = 'candidates'; candidates = prods.slice(0, 5).map(x => ({ product: x.display_name, category: m2o((x.pos_categ_ids || [])[0])[1] || null })); }\n  else if (f.cat_candidates.length) { status = 'candidates'; candidates = f.cat_candidates.map(x => ({ product: null, category: x.name })); }\n  else status = 'not_found';\n}\nconst ids = pick.map(x => x.id);\nreturn [{ json: { status, ids, candidates, more: f.mode === 'product' && prods.length > 5 ? prods.length - 5 : 0, read_ok: r.ok, read_error: r.ok ? null : r.error,\n  req_lots: { domain: [['location_id.usage', '=', 'internal'], ['lot_id', '!=', false], ['product_id', 'in', ids.length ? ids : [0]], ['quantity', '>', 0]],\n              fields: ['product_id', 'quantity', 'expiration_date'], context: { lang: 'ko_KR' } } } }];\n"
+      },
+      "name": "대상 결정",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "70010000-0000-4000-8000-000000000006"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/stock.quant/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req_lots) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "name": "로트 재고",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        0
+      ],
+      "id": "70010000-0000-4000-8000-000000000007",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "notes": "읽기 — 일시 오류 1회 재시도. 실패는 결과 노드가 error 로 낸다(0 으로 바꾸지 않는다)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 결과 — 단일 출구. on_hand = 보유 재고(qty_available) · sellable = 판매 가능(free_qty − 기한 지난 로트) · by_expiry = 남은 기한(일)별 수량\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst bare = s => String(s || '').replace(/^\\[[^\\]]*\\]\\s*/, '').trim().toLowerCase();\n// 남은 기한 = 소비기한 날짜(KST) − 오늘. 1 = 오늘까지 판다(결정 17) · 0 이하 = 기한 지남(판매 불가). 로트가 없는 수량은 '기한 정보 없음'\n// 조회 실패를 0 으로 바꾸지 않는다(F-033) — status error\nconst p = $('요청 준비').first().json; const f = $('상품 조건').first().json; const d = $('대상 결정').first().json;\nconst base = { tool: 'get_stock', query: p.query, as_of: p.as_of };\nif (!p.ok) return [{ json: { ...base, status: 'invalid_args', errors: p.errors } }];\nif (!f.cats_ok || !d.read_ok) return [{ json: { ...base, status: 'error', error: f.cats_error || d.read_error, note: '재고를 확인하기 어렵습니다(0 으로 답하지 않는다)' } }];\nif (d.status !== 'ok') return [{ json: { ...base, status: d.status, candidates: d.candidates, more_candidates: d.more } }];\nconst prods = parse($('상품 찾기').first().json || {}).rows.filter(x => d.ids.includes(x.id));\nconst lots = parse($input.first().json || {});\nif (!lots.ok) return [{ json: { ...base, status: 'error', error: `소비기한 로트 조회 실패: ${lots.error}` } }];\nconst today = p.as_of.slice(0, 10);\nconst daysLeft = s => Math.round((Date.parse(new Date(Date.parse(String(s).replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(0, 10)) - Date.parse(today)) / 86400e3);\nconst byP = new Map();\nfor (const l of lots.rows) { const pid = m2o(l.product_id)[0]; const a = byP.get(pid) || []; a.push({ days_left: l.expiration_date ? daysLeft(l.expiration_date) : null, qty: Number(l.quantity) || 0 }); byP.set(pid, a); }\nconst r2 = n => Math.round(n * 100) / 100;\nconst items = prods.map(x => {\n  const ls = byP.get(x.id) || []; const m = new Map();\n  for (const l of ls) m.set(l.days_left, (m.get(l.days_left) || 0) + l.qty);\n  const lotQty = ls.reduce((s, l) => s + l.qty, 0); const expired = ls.filter(l => l.days_left !== null && l.days_left <= 0).reduce((s, l) => s + l.qty, 0);\n  const onHand = Number(x.qty_available) || 0;\n  const by_expiry = [...m.entries()].sort((a, b) => (a[0] ?? 1e9) - (b[0] ?? 1e9)).map(([k, v]) => ({ days_left: k, label: k === null ? '기한 정보 없음' : k <= 0 ? '기한 지남' : k === 1 ? '오늘까지' : `${k}일 남음`, qty: r2(v) }));\n  if (ls.length && onHand - lotQty > 0) by_expiry.push({ days_left: null, label: '로트 없음(기한 정보 없음)', qty: r2(onHand - lotQty) });\n  return { product: x.display_name, category: m2o((x.pos_categ_ids || [])[0])[1] || null, on_hand: r2(onHand), sellable: r2(Math.max(0, (Number(x.free_qty) || 0) - expired)), by_expiry };\n});\nconst out = { ...base, status: 'ok', mode: f.mode, category: f.cat ? f.cat.name : null };\nif (f.mode === 'category') {\n  out.category_total = { products: items.length, on_hand: r2(items.reduce((s, i) => s + i.on_hand, 0)), sellable: r2(items.reduce((s, i) => s + i.sellable, 0)), zero_sellable: items.filter(i => i.sellable <= 0).length };\n  out.items = [...items].sort((a, b) => a.sellable - b.sellable).slice(0, 10); out.items_note = items.length > 10 ? `판매 가능 재고가 적은 순 10개만(전체 ${items.length}개)` : null;\n} else out.items = items;\nreturn [{ json: out }];\n"
+      },
+      "name": "재고 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        0
+      ],
+      "id": "70010000-0000-4000-8000-000000000008"
+    }
+  ],
+  "connections": {
+    "재고 입력": {
+      "main": [
+        [
+          {
+            "node": "요청 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "요청 준비": {
+      "main": [
+        [
+          {
+            "node": "카테고리 찾기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "카테고리 찾기": {
+      "main": [
+        [
+          {
+            "node": "상품 조건",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "상품 조건": {
+      "main": [
+        [
+          {
+            "node": "상품 찾기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "상품 찾기": {
+      "main": [
+        [
+          {
+            "node": "대상 결정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대상 결정": {
+      "main": [
+        [
+          {
+            "node": "로트 재고",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "로트 재고": {
+      "main": [
+        [
+          {
+            "node": "재고 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60
+  }
+}

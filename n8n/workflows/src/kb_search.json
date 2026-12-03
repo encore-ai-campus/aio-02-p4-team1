@@ -1,0 +1,183 @@
+{
+  "name": "규정 검색 (kb_search)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            },
+            {
+              "name": "top_k"
+            },
+            {
+              "name": "strategy"
+            }
+          ]
+        }
+      },
+      "name": "검색 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000001",
+      "notes": "F-031 운영 규정 검색. qna_core(D-09 임시 직결 -> D-15 rag · compound 경로) · debug_router search(API-011) 가 부른다. 세션 필드 없음 — 규정은 사람에 묶이지 않는다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 검색 준비 — 입력 확인 · 기본값 (D-08: 전략 article · 상위 5 · 하한 KB_MIN_SCORE)\nconst j = $input.first().json;\nconst query = String(j.query ?? '').trim().slice(0, 1000);\nconst k = Math.min(Math.max(parseInt(j.top_k, 10) || Number('@@VAR:KB_TOP_K@@'), 1), 20);\nconst strategy = ['article', 'fixed'].includes(j.strategy) ? j.strategy : '@@VAR:KB_STRATEGY@@';\nreturn [{ json: { query, k, strategy, t0: Date.now() } }];"
+      },
+      "name": "검색 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: '@@VAR:EMBED_MODEL@@', input: [ $json.query || ' ' ] }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "name": "질의 임베딩",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000003",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "notes": "D-08 적재와 같은 모델 · 같은 호출 (좌표계가 같아야 한다)"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $('검색 준비').first().json;\nconst e = $input.first().json;\nconst v = e.data && e.data[0] ? e.data[0].embedding : null;\nif (!v || v.length !== Number('@@VAR:EMBED_DIM@@')) throw new Error(`임베딩 차원 ${v ? v.length : 'null'} ≠ EMBED_DIM`);\nreturn [{ json: { emb: JSON.stringify(v), strategy: p.strategy, k: p.k } }];"
+      },
+      "name": "벡터",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000004"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM ((SELECT id::text AS chunk_id, text, metadata, 1 - (embedding <=> $1::vector) AS score FROM kb_chunk_article WHERE $2 = 'article' ORDER BY embedding <=> $1::vector LIMIT $3::int) UNION ALL (SELECT id::text, text, metadata, 1 - (embedding <=> $1::vector) FROM kb_chunk_fixed WHERE $2 = 'fixed' ORDER BY embedding <=> $1::vector LIMIT $3::int)) AS x ORDER BY score DESC;",
+        "options": {
+          "queryReplacement": "={{ [ $json.emb, $json.strategy, $json.k ] }}"
+        }
+      },
+      "name": "벡터 검색",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000005",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "cosine · HNSW. 전략 테이블은 D-08 (운영 = kb_chunk_article)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 결과 정리 — 단일 출구. 0건 · 최고 점수 < KB_MIN_SCORE 이면 status: no_match (빈 배열을 그대로 넘기지 않는다)\nconst TH = Number('@@VAR:KB_MIN_SCORE@@');\nconst p = $('검색 준비').first().json;\nconst rows = $input.all().map(i => i.json).filter(r => r && r.chunk_id);\nconst results = rows.map((r, i) => {\n  const m = typeof r.metadata === 'string' ? JSON.parse(r.metadata) : (r.metadata || {});\n  const score = Math.round(Number(r.score) * 10000) / 10000;\n  return { rank: i + 1, chunk_id: r.chunk_id, doc: m.doc_title, doc_id: m.doc_id, doc_version: m.version,\n           article_id: m.article_id, article: m.article_label || null, title: m.article_title || null, para: m.para ?? null,\n           text: r.text, score, above_threshold: score >= TH, links: { product_code: null, category: null } };\n});\nconst top = results.length ? results[0].score : null;\nreturn [{ json: {\n  status: top !== null && top >= TH ? 'ok' : 'no_match', strategy: p.strategy, mode: 'vector', threshold: TH, top_k: p.k,\n  top_score: top, results, elapsed_ms: Date.now() - p.t0\n} }];"
+      },
+      "name": "결과 정리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "5e000000-0000-4000-8000-000000000006",
+      "notes": "단일 출구"
+    }
+  ],
+  "connections": {
+    "검색 입력": {
+      "main": [
+        [
+          {
+            "node": "검색 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "검색 준비": {
+      "main": [
+        [
+          {
+            "node": "질의 임베딩",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "질의 임베딩": {
+      "main": [
+        [
+          {
+            "node": "벡터",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "벡터": {
+      "main": [
+        [
+          {
+            "node": "벡터 검색",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "벡터 검색": {
+      "main": [
+        [
+          {
+            "node": "결과 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60
+  }
+}

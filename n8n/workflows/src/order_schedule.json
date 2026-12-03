@@ -1,0 +1,473 @@
+{
+  "name": "정기 점검 (order_schedule)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "name": "[N-41] 정기 점검 진입",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "74100000-0000-4000-8000-000000000001",
+      "notes": "F-001 — 매일 09:00 KST(인스턴스 TZ Asia/Seoul). 단일 트리거(G-A4)"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT json_build_object('done', EXISTS (SELECT 1 FROM order_batch WHERE trigger_kind = 'schedule' AND (created_at AT TIME ZONE 'Asia/Seoul')::date = (now() AT TIME ZONE 'Asia/Seoul')::date AND status NOT IN ('failed', 'running'))) AS x;",
+        "options": {}
+      },
+      "name": "오늘 정기 확인",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "id": "74100000-0000-4000-8000-000000000002",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "F-001 예외 — 같은 날 정기 실행이 이미 성공했으면(게시 · 승인 · 대체 등) 다시 만들지 않는다"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.x && $json.x.done ? 1 : 0 }}"
+      },
+      "name": "정기 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "74100000-0000-4000-8000-000000000003",
+      "notes": "0 점검 · 1 오늘 이미 성공 → 끝"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:order_check@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "trigger_kind": "schedule",
+            "requested_by": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "trigger_kind",
+              "displayName": "trigger_kind",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "requested_by",
+              "displayName": "requested_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[N-25] 발주 점검",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000004",
+      "notes": "F-003 ~ F-015 — order_main 과 같은 서브워크플로우"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 게시 준비 — F-001 정기 점검 결과를 발주 채널로. posted = 계획 메시지(전략 · 승인 · 거절 버튼) · 그 밖 = 결과 문구(진행 중 · 실패 — F-047 오류 알림, 태그 없음)\nconst ORDER = '@@VAR:ORDER_CHANNEL_ID@@';\nconst r = $input.first().json || {};\nconst body = r.status === 'posted' ? r.payload : { content: `[정기 점검] ${r.text || '발주 점검 결과를 확인하지 못했습니다.'}`, allowed_mentions: { parse: [] } };\nreturn [{ json: { url: `https://discord.com/api/v10/channels/${ORDER}/messages`, body, status: r.status, batch_id: r.batch_id || null, ar_id: r.ar_id || null } }];\n"
+      },
+      "name": "게시 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000005"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method || 'POST' }}",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "name": "계획 게시",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000006",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "F-015 발주 채널 게시 · 실패 결과는 오류 알림(F-047) — 2회 재시도"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH a AS (UPDATE approval_request SET message_id = $2::text WHERE ar_id = $1::text AND $2::text <> '' RETURNING ar_id), b AS (UPDATE order_batch SET plan_message_id = $2::text WHERE batch_id = $3::text AND $2::text <> '' RETURNING batch_id) SELECT (SELECT count(*) FROM a) AS ar_rows, (SELECT count(*) FROM b) AS batch_rows;",
+        "options": {
+          "queryReplacement": "={{ [ $('게시 준비').first().json.ar_id || '', $json.id || '', $('게시 준비').first().json.batch_id || '' ] }}"
+        }
+      },
+      "name": "게시 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000007",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "계획 메시지 ID 기록"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 대체 표시 목록 — F-003 ② 새 계획을 게시하면 대체된 이전 계획 · 최종 내역 메시지를 [대체됨] · 버튼 비활성으로. 없으면 skip 한 건\nconst ORDER = '@@VAR:ORDER_CHANNEL_ID@@';\nconst r = $('[N-25] 발주 점검').first().json || {};\nconst ids = [...new Set((r.superseded || []).flatMap(s => [s && s.plan_message_id, s && s.message_id]).filter(Boolean))];\nif (!ids.length) return [{ json: { skip: true } }];\nreturn ids.map(id => ({ json: { skip: false, url: `https://discord.com/api/v10/channels/${ORDER}/messages/${id}`, new_batch: r.batch_id } }));\n"
+      },
+      "name": "대체 표시 목록",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000008"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.skip ? 1 : 0 }}"
+      },
+      "name": "대체 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1760,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000009",
+      "notes": "0 대체된 이전 계획 메시지 버튼 제거 · 1 없음"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "name": "이전 계획 읽기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        -200
+      ],
+      "id": "74100000-0000-4000-8000-000000000013",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "대체된 이전 계획 · 최종 내역 메시지 읽기"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 대체 표시 본문 — 읽어 온 이전 메시지마다 [대체됨] · muted · '새 계획으로 대체됨 → B-…' · 버튼 비활성\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 2행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강). 카테고리별 보기 · 수량 수정은 22 · 26단계에서 추가\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: true })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst list = $('대체 표시 목록').all();\nreturn $input.all().map((it, i) => { const m = it.json || {}; const L = list[i] ? list[i].json : {};\n  return { json: { url: L.url, ok: !!m.id, body: relabel(m, '대체됨', 'muted', `새 계획으로 대체됨 → \\`${L.new_batch}\\``) } }; });\n"
+      },
+      "name": "대체 표시 본문",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        -200
+      ],
+      "id": "74100000-0000-4000-8000-000000000014"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "name": "대체 표시",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        -200
+      ],
+      "id": "74100000-0000-4000-8000-000000000010",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "F-003 ② 대체된 계획 [대체됨] · 버튼 비활성"
+    },
+    {
+      "parameters": {
+        "numberInputs": 2
+      },
+      "name": "전송 모음",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2640,
+        0
+      ],
+      "id": "74100000-0000-4000-8000-000000000011"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "flow",
+              "value": "order_schedule",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "[N-32] 처리 끝",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2860,
+        0
+      ],
+      "id": "74100000-0000-4000-8000-000000000012",
+      "notes": "단일 출구(G-A4)"
+    }
+  ],
+  "connections": {
+    "[N-41] 정기 점검 진입": {
+      "main": [
+        [
+          {
+            "node": "오늘 정기 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "오늘 정기 확인": {
+      "main": [
+        [
+          {
+            "node": "정기 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "정기 가르기": {
+      "main": [
+        [
+          {
+            "node": "[N-25] 발주 점검",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "[N-25] 발주 점검": {
+      "main": [
+        [
+          {
+            "node": "게시 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "게시 준비": {
+      "main": [
+        [
+          {
+            "node": "계획 게시",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "계획 게시": {
+      "main": [
+        [
+          {
+            "node": "게시 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "게시 기록": {
+      "main": [
+        [
+          {
+            "node": "대체 표시 목록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 표시 목록": {
+      "main": [
+        [
+          {
+            "node": "대체 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 가르기": {
+      "main": [
+        [
+          {
+            "node": "이전 계획 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "이전 계획 읽기": {
+      "main": [
+        [
+          {
+            "node": "대체 표시 본문",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 표시 본문": {
+      "main": [
+        [
+          {
+            "node": "대체 표시",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 표시": {
+      "main": [
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "전송 모음": {
+      "main": [
+        [
+          {
+            "node": "[N-32] 처리 끝",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 600
+  }
+}
