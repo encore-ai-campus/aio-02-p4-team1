@@ -331,7 +331,7 @@
         "dev",
         "prod"
       ],
-      "activate": false
+      "activate": true
     },
     {
       "key": "daily_report",
@@ -353,7 +353,7 @@
         "dev",
         "prod"
       ],
-      "activate": false
+      "activate": true
     }
   ]
 }

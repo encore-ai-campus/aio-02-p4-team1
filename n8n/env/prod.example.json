@@ -1,9 +1,14 @@
 {
   "_comment": "예시 파일이다. n8n/env/prod.json 로 복사한 뒤, 자기 n8n 화면에서 만든 credential 의 ID 와 이름을 채운다. 실제 파일은 커밋하지 않는다.",
+  "require_vars": [
+    "ORDER_CHANNEL_ID",
+    "QNA_CHANNEL_ID"
+  ],
   "vars": {
     "LLM_MAIN_PROVIDER": "anthropic",
     "LLM_MAIN_MODEL": "claude-opus-5-5",
     "LLM_LIGHT_MODEL": "claude-haiku-5-5",
+    "LLM_AGENT_MODEL": "gpt-4.1-mini",
     "LLM_SUB_PROVIDER": "openai",
     "LLM_SUB_MODEL": "gpt-4.1-mini",
     "LLM_JUDGE_PROVIDER": "openai",

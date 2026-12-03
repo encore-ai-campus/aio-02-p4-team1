@@ -7,7 +7,7 @@
 //
 // 어느 웹훅으로 보낼지는 "명령 이름 / 스레드의 부모 채널"로만 정한다 — 처리 흐름 판단이 아니라 주소 선택이다.
 //   /문의 · QnA 채널 스레드의 일반 메시지 · 원문 보기 버튼(src:) -> /webhook/pyeon/qna    (API-002)
-//   /발주점검 · /근거 · 버튼 · 선택 메뉴 · 입력창 · 계획 스레드 -> /webhook/pyeon/order (API-003, 증분 3)
+//   /발주점검 · /근거 · /정책 · 버튼 · 선택 메뉴 · 입력창 · 계획 스레드 -> /webhook/pyeon/order (API-003, 증분 3)
 //   자동완성(/근거 상품)                    -> /webhook/pyeon/order/autocomplete (API-004, 동기 — 결과를 그대로 respond)
 //   수량 수정 입력창 열기(act:catqty · sel:catqty) -> /webhook/pyeon/order/modal (API-005, 동기 — 입력창은 첫 응답으로만 열린다)
 //
@@ -233,10 +233,12 @@ client.on(Events.InteractionCreate, async (it) => {
   envelope.can_approve = canApprove(it);
   envelope.kind = 'command';
   envelope.name = it.commandName;
-  envelope.options = Object.fromEntries(it.options.data.map((o) => [o.name, o.value]));
+  // 하위 명령(/정책 조회 · 변경)은 _sub 에 이름을 싣고 그 옵션을 펼친다
+  const flat = (arr) => (arr || []).flatMap((o) => (o.type === 1 ? [['_sub', o.name], ...flat(o.options)] : [[o.name, o.value]]));
+  envelope.options = Object.fromEntries(flat(it.options.data));
   envelope.interaction = { application_id: it.applicationId, token: it.token };
-  // /근거 는 요청자 전용(SCR-114) — 지연 응답부터 ephemeral 이어야 n8n 이 @original 을 고쳐도 나에게만 보인다
-  const privateReply = ['근거'].includes(it.commandName);
+  // /근거 · /정책 은 요청자 전용(SCR-114 · SCR-110) — 지연 응답부터 ephemeral 이어야 n8n 이 @original 을 고쳐도 나에게만 보인다
+  const privateReply = ['근거', '정책'].includes(it.commandName);
   try {
     await it.deferReply(privateReply ? { flags: MessageFlags.Ephemeral } : {});
   } catch (e) {

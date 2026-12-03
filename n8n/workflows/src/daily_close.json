@@ -165,7 +165,7 @@
       "parameters": {
         "numberInputs": 2
       },
-      "name": "전송 모음",
+      "name": "[N-31] 발주 출구",
       "type": "n8n-nodes-base.merge",
       "typeVersion": 3.2,
       "position": [
@@ -233,7 +233,7 @@
         ],
         [
           {
-            "node": "전송 모음",
+            "node": "[N-31] 발주 출구",
             "type": "main",
             "index": 1
           }
@@ -244,14 +244,14 @@
       "main": [
         [
           {
-            "node": "전송 모음",
+            "node": "[N-31] 발주 출구",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "전송 모음": {
+    "[N-31] 발주 출구": {
       "main": [
         [
           {
