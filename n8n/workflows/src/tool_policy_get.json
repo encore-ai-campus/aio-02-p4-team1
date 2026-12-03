@@ -1,0 +1,155 @@
+{
+  "name": "툴 · 정책 조회 (tool_policy_get)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "item"
+            },
+            {
+              "name": "area"
+            },
+            {
+              "name": "category"
+            },
+            {
+              "name": "limit"
+            }
+          ]
+        }
+      },
+      "name": "조회 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "70060000-0000-4000-8000-000000000001",
+      "notes": "TOOL-006 get_policy_value (F-021 ① · INT-011). 읽기 · 세션 입력 없음(조회는 누구나). item · area · category 는 LLM 인자 또는 /정책 조회 옵션"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT json_build_object('items', (SELECT json_agg(row_to_json(i) ORDER BY i.area, i.item) FROM policy_item i), 'settings', (SELECT coalesce(json_agg(json_build_object('category_id', s.category_id, 'item', s.item, 'value', s.value, 'updated_at', s.updated_at)), '[]'::json) FROM policy_setting s), 'changes', (SELECT coalesce(json_agg(c ORDER BY c.decided_at DESC), '[]'::json) FROM (SELECT pc_id, category_id, item, old_value, new_value, decided_at FROM policy_change   WHERE status = 'applied' ORDER BY decided_at DESC LIMIT 30) c), 'pc', (SELECT row_to_json(p) FROM policy_change p WHERE p.pc_id = $1::text), 'now', now()) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ '' ] }}"
+        }
+      },
+      "name": "정책 읽기",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "id": "70060000-0000-4000-8000-000000000002",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "policy_item · policy_setting · 최근 반영 30건 — 변경자 Discord ID 는 꺼내지 않는다"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/pos.category/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"domain\": [], \"fields\": [\"id\", \"name\"]}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "name": "카테고리 이름",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "70060000-0000-4000-8000-000000000003",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "POS 카테고리 이름 ↔ ID (policy_setting.category_id = POS 카테고리 ID). 실패해도 매장 전체 · 숫자 ID 는 그대로 된다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [TOOL-006] get_policy_value — 운영 정책 조회 (F-021 ① · INT-011). 읽기 전용 · 누구나(세션 입력 없음)\n// 항목명 일부(item) · 영역(area) · 카테고리(이름 또는 ID, 비우면 매장 전체)로 찾는다. 항목 질의는 최대 limit(기본 5)개, 영역 · 전체 목록은 다 낸다\n// 값 = 카테고리 설정 > 매장 설정 > 기본값(F-005 와 같은 순서). 상품별 값(Odoo · product_order_rule)이 있는 항목은 그것이 먼저라는 표시를 붙인다\n// 변경자 Discord ID 는 내지 않는다(마스킹). kb_article_id 가 있으면 규정 조항으로 search_rules 를 이어 부를 수 있다(compound)\n\nconst norm = s => String(s ?? '').toLowerCase().replace(/[\\s·()\\[\\]_\\-.,/]/g, '');\nconst subseq = (q, t) => { let i = 0; for (const ch of t) if (ch === q[i]) i++; return q.length > 0 && i === q.length; };\nconst findItems = (items, q, area) => {\n  const nq = norm(q), na = norm(area);\n  let pool = na ? items.filter(i => norm(i.area) === na || subseq(na, norm(i.area))) : items;\n  if (!nq) return { hits: pool, exact: false };\n  const score = i => { const k = norm(i.item), l = norm(i.label_ko);\n    return (k === nq || l === nq) ? 3 : (l.includes(nq) || nq.includes(l)) ? 2 : subseq(nq, l) ? 1 : 0; };\n  const sc = pool.map(i => [i, score(i)]).filter(x => x[1] > 0); const top = Math.max(0, ...sc.map(x => x[1]));\n  return { hits: sc.filter(x => x[1] === top).map(x => x[0]), exact: top === 3 };\n};\nconst catInfo = (res) => { try { const raw = res.body ?? res.data; const b = typeof raw === 'string' ? JSON.parse(raw) : raw;\n  return Array.isArray(b) ? b.map(c => ({ id: c.id, name: c.name })) : null; } catch (e) { return null; } };\nconst findCategory = (cats, q) => {\n  const s = String(q ?? '').trim();\n  if (!s || norm(s) === norm('매장') || norm(s) === norm('매장 전체')) return { id: 0, name: '매장 전체' };\n  if (/^\\d+$/.test(s)) { const id = Number(s); const c = (cats || []).find(x => x.id === id); return { id, name: c ? c.name : `카테고리 ${id}` }; }\n  if (!cats) return { error: '카테고리 이름을 확인할 수 없다(Odoo 조회 실패) — 카테고리 ID 로 다시' };\n  const ns = norm(s); const eq = cats.filter(c => norm(c.name) === ns);\n  const hit = eq.length ? eq : cats.filter(c => norm(c.name).includes(ns));\n  if (hit.length === 1) return { id: hit[0].id, name: hit[0].name };\n  return hit.length ? { error: `카테고리가 여러 개와 맞는다`, candidates: hit.slice(0, 25).map(c => c.name) } : { error: `카테고리를 찾지 못했다: ${s}` };\n};\nconst settingMap = settings => { const m = new Map(); for (const s of settings || []) m.set(`${Number(s.category_id)}:${s.item}`, s); return m; };\nconst effective = (it, smap, catId) => {\n  const c = catId ? smap.get(`${catId}:${it.item}`) : null; const st = smap.get(`0:${it.item}`);\n  if (c) return { value: c.value, level: 'category', source: '카테고리 설정', updated_at: c.updated_at };\n  if (st) return { value: st.value, level: 'store', source: '매장 설정', updated_at: st.updated_at };\n  return { value: it.default_value, level: 'default', source: '기본값', updated_at: null };\n};\nconst ENUM_KO = { cons: '보수', bal: '균형', aggr: '공격', review: '검토 필요', none: '발주 불필요' };\nconst show = (it, v) => {\n  if (v === null || v === undefined) return '없음';\n  if (it.value_type === 'bool') return v === true ? '켜짐' : v === false ? '꺼짐' : String(v);\n  if (it.value_type === 'enum') return ENUM_KO[v] ? `${ENUM_KO[v]}(${v})` : String(v);\n  return `${v}${it.unit || ''}`;\n};\n\nconst inp = $('조회 입력').first().json;\nconst x = ($('정책 읽기').first().json || {}).x || {};\nconst cats = catInfo($input.first().json || {});\nconst items = x.items || []; const smap = settingMap(x.settings);\nconst cat = findCategory(cats, inp.category);\nif (cat.error) return [{ json: { tool: 'get_policy_value', status: 'invalid_args', error: cat.error, candidates: cat.candidates || [], n8n_execution_id: $execution.id } }];\nconst { hits } = findItems(items, inp.item, inp.area);\nconst limit = Number(inp.limit) > 0 ? Math.min(50, Number(inp.limit)) : 5;\nconst listing = !String(inp.item || '').trim();\nif (!hits.length) return [{ json: { tool: 'get_policy_value', status: 'not_found', as_of: x.now, query: { item: inp.item || '', area: inp.area || '' },\n  candidates: items.map(i => i.label_ko), n8n_execution_id: $execution.id } }];\nconst sel = listing ? hits : hits.slice(0, limit);\nconst lastChange = new Map(); for (const c of x.changes || []) { const k = `${c.category_id}:${c.item}`; if (!lastChange.has(k)) lastChange.set(k, c); }\nconst out = sel.map(it => { const e = effective(it, smap, cat.id); const lc = lastChange.get(`${cat.id}:${it.item}`) || lastChange.get(`0:${it.item}`);\n  return { item: it.item, label: it.label_ko, area: it.area, value: e.value, display: show(it, e.value), unit: it.unit, level: e.level, source: e.source,\n    kb_article_id: it.kb_article_id, changeable: it.changeable, product_level: it.product_level,\n    range: (it.min_value !== null || it.max_value !== null) ? { min: it.min_value === null ? null : Number(it.min_value), max: it.max_value === null ? null : Number(it.max_value) } : null,\n    allowed_values: it.allowed_values || null, last_changed_at: lc ? lc.decided_at : null,\n    note: it.product_level ? '상품별 값(Odoo 공급처 · 재주문 규칙 · 상품별 발주 규칙)이 있으면 그 값이 먼저다' : (!it.kb_article_id ? '연결된 규정 조항 없음 — 규정 비교 생략' : null) }; });\nconst names = new Map(items.map(i => [i.item, i])); const catName = id => id === 0 ? '매장 전체' : ((cats || []).find(c => c.id === id) || {}).name || `카테고리 ${id}`;\nconst recent = (x.changes || []).filter(c => sel.some(s => s.item === c.item)).slice(0, 5).map(c => { const it = names.get(c.item);\n  return { item: c.item, label: it.label_ko, category: catName(c.category_id), before: c.old_value === null ? '설정 없음(상위 값)' : show(it, c.old_value), after: show(it, c.new_value), at: c.decided_at }; });\nreturn [{ json: { tool: 'get_policy_value', status: 'ok', as_of: x.now, category: cat, total: hits.length, truncated: !listing && hits.length > limit,\n  items: out, recent_changes: recent, n8n_execution_id: $execution.id } }];\n"
+      },
+      "name": "조회 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "70060000-0000-4000-8000-000000000004"
+    }
+  ],
+  "connections": {
+    "조회 입력": {
+      "main": [
+        [
+          {
+            "node": "정책 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "정책 읽기": {
+      "main": [
+        [
+          {
+            "node": "카테고리 이름",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "카테고리 이름": {
+      "main": [
+        [
+          {
+            "node": "조회 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60
+  }
+}

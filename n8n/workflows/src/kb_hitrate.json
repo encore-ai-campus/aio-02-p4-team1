@@ -1,0 +1,206 @@
+{
+  "name": "D-08 적중률 측정 (kb_hitrate)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pyeon-kb-hitrate",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "name": "진입",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "4a000000-0000-4000-8000-000000000001",
+      "webhookId": "4a000000-0000-4000-8000-0000000000dd",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:debug_auth@@"
+      },
+      "notes": "D-08 청킹 전략 비교 — 질의 세트(body.queries[]: qid · query · gold) → 전략별 검색 → 조항 ID 대조. dev 전용"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 질의 세트 검증 — 정답은 청크 ID 가 아니라 조항 ID (전략 간 비교 가능)\nconst b = $input.first().json.body || {};\nconst qs = (b.queries || []).map(q => ({ qid: q.qid, query: String(q.query || '').trim(), kind: q.kind || '',\n  gold: String(q.gold || '').split(';').map(s => s.trim()).filter(Boolean) }));\nif (!qs.length) throw new Error('body.queries 가 비어 있다');\nconst bad = qs.filter(q => !q.query || !q.gold.length);\nif (bad.length) throw new Error('query · gold 가 빈 질의: ' + bad.map(q => q.qid).join(','));\nconst strategies = b.strategies || ['article', 'fixed'];\nreturn [{ json: { k: Number(b.k || 5), strategies, queries: qs } }];"
+      },
+      "name": "질의 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "4a000000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: '@@VAR:EMBED_MODEL@@', input: $json.queries.map(q => q.query) }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "질의 임베딩",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "4a000000-0000-4000-8000-000000000003",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "OpenAI 임베딩 API 직접 호출 — 차원을 응답에서 그대로 잰다(D-08 결정 1)"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $('질의 준비').first().json;\nconst e = $input.first().json;\nconst vecs = (e.data || []).sort((a, b) => a.index - b.index).map(d => d.embedding);\nconst out = [];\nfor (const s of p.strategies) p.queries.forEach((q, i) => out.push({ json: { strategy: s, qid: q.qid, emb: JSON.stringify(vecs[i]), k: p.k } }));\nreturn out;"
+      },
+      "name": "검색 항목",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "4a000000-0000-4000-8000-000000000004"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT $2::text AS strategy, $3::text AS qid, COALESCE(json_agg(json_build_object('article_ids', x.aids, 'article_id', x.aid, 'score', round(x.score::numeric, 4), 'chunk_no', x.chunk_no, 'doc_id', x.doc_id) ORDER BY x.score DESC), '[]'::json) AS hits FROM (SELECT metadata->'article_ids' AS aids, metadata->>'article_id' AS aid, (metadata->>'chunk_no')::int AS chunk_no, metadata->>'doc_id' AS doc_id, 1 - (embedding <=> $1::vector) AS score FROM kb_chunk_article WHERE $2 = 'article' UNION ALL SELECT metadata->'article_ids', metadata->>'article_id', (metadata->>'chunk_no')::int, metadata->>'doc_id', 1 - (embedding <=> $1::vector) FROM kb_chunk_fixed WHERE $2 = 'fixed' ORDER BY score DESC LIMIT $4::int) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.emb, $json.strategy, $json.qid, $json.k ] }}"
+        }
+      },
+      "name": "검색",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        0
+      ],
+      "id": "4a000000-0000-4000-8000-000000000005",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT (SELECT count(*) FROM kb_chunk_article)::int AS article, (SELECT count(*) FROM kb_chunk_fixed)::int AS fixed;",
+        "options": {}
+      },
+      "name": "청크 수",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "4a000000-0000-4000-8000-000000000006",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// 적중률 집계 — 상위 k 조각 중 어느 하나의 article_ids 에 정답 조항이 있으면 적중. 순위 = 처음 적중한 조각의 순위\nconst p = $('질의 준비').first().json;\nconst cnt = $('청크 수').first().json;\nconst rows = $('검색').all().map(i => i.json);\nconst res = {};\nconst detail = [];\nfor (const s of p.strategies) {\n  let h1 = 0, h3 = 0, hk = 0, rr = 0, s1 = 0, s5 = 0, srr = 0;\n  for (const q of p.queries) {\n    const r = rows.find(x => x.strategy === s && x.qid === q.qid) || { hits: [] };\n    const hits = typeof r.hits === 'string' ? JSON.parse(r.hits) : r.hits;\n    const rank = hits.findIndex(h => (h.article_ids || []).some(a => q.gold.includes(a))) + 1;\n    if (rank === 1) h1++; if (rank >= 1 && rank <= 3) h3++; if (rank >= 1) hk++; if (rank) rr += 1 / rank;\n    // 엄격 판정 — 조각의 주 조항(article_id)만 인정. 여러 조항에 걸친 조각이 덤으로 적중하는 편향을 걷어낸다\n    const srank = hits.findIndex(h => q.gold.includes(h.article_id)) + 1;\n    if (srank === 1) s1++; if (srank >= 1) s5++; if (srank) srr += 1 / srank;\n    detail.push({ strategy: s, qid: q.qid, kind: q.kind, gold: q.gold, rank: rank || null, strict_rank: srank || null,\n                  top1: hits[0] ? { article_ids: hits[0].article_ids, score: hits[0].score } : null });\n  }\n  const n = p.queries.length;\n  res[s] = { queries: n, chunks: cnt[s], hit_at_1: +(h1 / n).toFixed(3), hit_at_3: +(h3 / n).toFixed(3),\n             [`hit_at_${p.k}`]: +(hk / n).toFixed(3), mrr: +(rr / n).toFixed(3),\n             strict: { hit_at_1: +(s1 / n).toFixed(3), [`hit_at_${p.k}`]: +(s5 / n).toFixed(3), mrr: +(srr / n).toFixed(3) },\n             avg_articles_per_hit: +(rows.filter(x => x.strategy === s).flatMap(x => (typeof x.hits === 'string' ? JSON.parse(x.hits) : x.hits))\n               .reduce((a, h, _, arr) => a + (h.article_ids || []).length / arr.length, 0)).toFixed(2) };\n}\nreturn [{ json: { k: p.k, embed_model: '@@VAR:EMBED_MODEL@@', results: res, detail } }];"
+      },
+      "name": "집계",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "id": "4a000000-0000-4000-8000-000000000007"
+    }
+  ],
+  "connections": {
+    "진입": {
+      "main": [
+        [
+          {
+            "node": "질의 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "질의 준비": {
+      "main": [
+        [
+          {
+            "node": "질의 임베딩",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "질의 임베딩": {
+      "main": [
+        [
+          {
+            "node": "검색 항목",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "검색 항목": {
+      "main": [
+        [
+          {
+            "node": "검색",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "검색": {
+      "main": [
+        [
+          {
+            "node": "청크 수",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "청크 수": {
+      "main": [
+        [
+          {
+            "node": "집계",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300
+  }
+}

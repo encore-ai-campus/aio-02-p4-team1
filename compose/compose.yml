@@ -1,0 +1,100 @@
+# 편AI점 실행 환경 — D-03 시스템정의서 1 · 2 · 3절
+# 교육자료 8장 compose(실습/08/env/compose.yml)를 바탕으로 했다. 바꾼 점:
+#   - mock-api 없음. 업무 API 는 팀 Odoo(별도 compose)다 → Odoo docker 네트워크에 외부 네트워크로 붙는다
+#   - 포트는 127.0.0.1 에만 연다. 밖에서 들어오는 포트 0개(D-03 2절). 공개 주소(ngrok)도 없다
+#   - DB 이름 2개: n8n(n8n 자체) · pyeon(업무 · 벡터, 스키마는 D-07 · D-08)
+#   - bot: Discord 봇(중계만, D-05). Discord 토큰이 있어야 뜨므로 프로필 bot 으로 분리했다
+#
+# 실행 (프로젝트 루트에서):
+#   docker compose -f compose/compose.yml --env-file .env up -d
+#   docker compose -f compose/compose.yml --env-file .env ps
+#   봇까지:  docker compose -f compose/compose.yml --env-file .env --profile bot up -d --build
+
+name: pyeon
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.6-pg17-trixie
+    restart: unless-stopped
+    ports:
+      # 팀 Odoo DB 와 겹치지 않게 호스트 쪽은 15432 (D-08 시드 · psql 용, 로컬에서만)
+      - "127.0.0.1:${DB_HOST_PORT:-15432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: n8n
+      TZ: ${TIMEZONE:-Asia/Seoul}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    networks:
+      default:
+        # 팀 Odoo 네트워크에도 서비스 이름 "db" 가 있다. n8n 이 두 네트워크에 붙으므로
+        # "db" 는 Odoo DB 로 잡힐 수 있다 — 반드시 이 별칭으로 부른다 (D-04 실측)
+        aliases: [pyeon-db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d n8n"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  n8n:
+    image: n8nio/n8n:2.43.7
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: pyeon-db
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: ${POSTGRES_USER}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      GENERIC_TIMEZONE: ${TIMEZONE:-Asia/Seoul}
+      TZ: ${TIMEZONE:-Asia/Seoul}
+      N8N_RUNNERS_ENABLED: "true"
+      N8N_RESTRICT_FILE_ACCESS_TO: /files
+      N8N_EDITOR_BASE_URL: http://localhost:5678
+      # 웹훅은 compose 안의 봇과 로컬 n8nctl.py 만 부른다 — 공개 주소가 필요 없다
+      WEBHOOK_URL: http://localhost:5678/
+      # 실행 기록 7일 (D-03 1.4절 · P-04 REG-052). 오래 남길 기록은 업무 DB 에 둔다
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: all
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - default
+      - odoo
+
+  bot:
+    # D-05 — Discord Gateway 로 나가는 연결만 있다(들어오는 포트 0). n8n 은 compose 내부 주소로 부른다
+    build: ../bot
+    restart: unless-stopped
+    profiles: [bot]
+    depends_on:
+      - n8n
+    environment:
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN}
+      DISCORD_APPLICATION_ID: ${DISCORD_APPLICATION_ID:-}   # 명령 등록(node commands.mjs)용
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+      N8N_INTERNAL_URL: http://n8n:5678
+      BOT_WEBHOOK_TOKEN: ${BOT_WEBHOOK_TOKEN}
+      QNA_CHANNEL_ID: ${QNA_CHANNEL_ID:-}
+      ORDER_CHANNEL_ID: ${ORDER_CHANNEL_ID:-}
+      TZ: ${TIMEZONE:-Asia/Seoul}
+
+networks:
+  odoo:
+    # 팀 Odoo compose 의 네트워크 (PYEON-AI-JUMP/compose.restore.yaml). n8n 에서 Odoo 를 서비스 이름으로 부른다
+    external: true
+    name: ${ODOO_DOCKER_NETWORK:-erpilot-team_default}
+
+volumes:
+  n8n_data:
+  db_data:

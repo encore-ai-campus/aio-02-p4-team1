@@ -1,0 +1,289 @@
+{
+  "name": "문의 처리 (qna_core)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "message"
+            },
+            {
+              "name": "user_id"
+            },
+            {
+              "name": "thread_id"
+            },
+            {
+              "name": "channel"
+            }
+          ]
+        }
+      },
+      "name": "문의 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "c0e00000-0000-4000-8000-000000000001",
+      "notes": "qna_main(API-002) · debug_router chat(API-010) 이 부른다. 세션 필드(user_id · thread_id · channel)는 진입 쪽이 봉투에서 넣는다 — LLM 이 정하지 않는다(G-A3 1)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [N-03] 입력 보정 (단일 진입 쪽 공통 검사). 증분 1: 공백 정리 · 길이 상한만\nconst MAX_LEN = 1000;   // /문의 옵션 max_length 와 같다 (bot/commands.mjs)\nconst j = $input.first().json;\nconst message = String(j.message ?? '').replace(/\\s+/g, ' ').trim().slice(0, MAX_LEN);\nreturn [{ json: { ...j, message } }];"
+      },
+      "name": "[N-03] 입력 보정",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "id": "c0e00000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:kb_search@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $json.message }}",
+            "top_k": "",
+            "strategy": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "top_k",
+              "displayName": "top_k",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "strategy",
+              "displayName": "strategy",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[임시] 규정 검색",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        0
+      ],
+      "id": "c0e00000-0000-4000-8000-000000000007",
+      "onError": "continueRegularOutput",
+      "notes": "D-15에서 걷어낸다 — 임시 직결. 분류 없이 모든 문의에 조건 없이 1회 검색한다(phase3 D-09 임시 직결 3조건)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 근거 묶기 — kb_search 결과를 답변 생성 입력으로 만든다. D-15에서 걷어낸다 — 임시 직결\nconst m = $('[N-03] 입력 보정').first().json;\nconst k = $input.first().json;\nconst ok = k && k.status === 'ok';\nconst evidence = ok ? k.results.filter(x => x.above_threshold) : [];\nconst CIRCLE = '①②③④⑤⑥⑦⑧⑨⑩';\nconst context = evidence.length\n  ? evidence.map((e, i) => `[${i + 1}] ${e.doc} ${e.doc_version} ${e.article} (${e.title})${e.para ? ' ' + CIRCLE[e.para - 1] : ''}\\n${e.text}`).join('\\n\\n')\n  : '(근거 없음)';\nreturn [{ json: { ...m, context, evidence,\n  retrieval: { status: k && k.status ? k.status : 'error', top_score: k && k.top_score != null ? k.top_score : null,\n               threshold: k && k.threshold != null ? k.threshold : null, count: evidence.length,\n               strategy: (k && k.strategy) || null, elapsed_ms: k && k.elapsed_ms != null ? k.elapsed_ms : null,\n               ...(k && k.error ? { error: String(k.error.message || k.error).slice(0, 200) } : {}) } } }];"
+      },
+      "name": "근거 묶기",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "id": "c0e00000-0000-4000-8000-000000000008",
+      "notes": "D-15에서 걷어낸다 — 임시 직결. 임계값 이상 결과만 [n] 번호를 붙여 근거로 넘긴다"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=@@PROMPT:context_tmpl@@",
+        "needsFallback": true,
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "@@PROMPT:system@@"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "name": "[N-06] 답변 생성",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        480,
+        0
+      ],
+      "id": "c0e00000-0000-4000-8000-000000000003",
+      "onError": "continueRegularOutput",
+      "notes": "증분 2: 근거(context) + 질문으로 답한다. 사용자 메시지 틀 = prompts/context_tmpl.md. 주 Anthropic · 실패 시 서브 OpenAI(D-03 1.3절)"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_MAIN_MODEL@@",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "name": "주 모델 (Anthropic)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        880,
+        220
+      ],
+      "id": "c0e00000-0000-4000-8000-000000000004",
+      "credentials": {
+        "anthropicApi": "@@CRED:llm_anthropic@@"
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_SUB_MODEL@@",
+          "mode": "id"
+        },
+        "responsesApiEnabled": "@@VAR:LLM_RESPONSES_API@@",
+        "options": {}
+      },
+      "name": "서브 모델 (OpenAI)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1040,
+        220
+      ],
+      "id": "c0e00000-0000-4000-8000-000000000005",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// [N-09] 단일 출구 — 고지 · 전송 형식 (G-A4). 모든 문의 답변이 여기를 지난다\n// 증분 2: 답변 + 출처(본문이 인용한 [n] 만) + 고지. 출력 검사(F-044)는 증분 3 에서 여기에 더한다\nconst NOTICE = 'AI 답변입니다. 근거 표기를 확인하세요.';\nconst FAIL = '답변을 만들지 못했습니다.';          // P-06 SCR-204 생성 실패\nconst GIVEUP = '확인이 어렵습니다. 점주나 매장 관리자에게 직접 문의해 주세요.';\nconst LIMIT = 2000, MAX_MSG = 3;                    // D-01 5.4절 — 메시지 2,000자 · 최대 3개\nconst inp = $('문의 입력').first().json;\nconst g = $('근거 묶기').first().json;              // D-15에서 걷어낸다 — 임시 직결의 결과\nconst r = $input.first().json;\nconst text = String(r.text ?? '').trim();\nconst failed = !text || !!r.error;\n// 출처 — 본문이 [n] 으로 인용한 근거만 붙인다. 인용이 없으면 출처 줄도 없다 (지어낸 출처 금지)\nconst CIRCLE = '①②③④⑤⑥⑦⑧⑨⑩';\nconst cited = failed ? [] : [...new Set([...text.matchAll(/\\[(\\d{1,2})\\]/g)].map(m => +m[1]))]\n  .filter(n => n >= 1 && n <= g.evidence.length).sort((a, b) => a - b);\nconst sources = cited.map(n => { const e = g.evidence[n - 1]; return {\n  n, kind: 'kb', doc: e.doc, doc_version: e.doc_version, article_id: e.article_id, article: e.article,\n  title: e.title, para: e.para, chunk_id: e.chunk_id, score: e.score }; });\nconst srcText = sources.map(x => `[${x.n}] ${x.doc} ${x.doc_version} ${x.article} (${x.title})${x.para ? ' ' + CIRCLE[x.para - 1] : ''}`).join('\\n');\nlet answer = failed ? FAIL : (srcText ? `${text}\\n\\n출처\\n${srcText}` : text);\nconst tail = '\\n\\n-# ' + NOTICE;\n// 나누기 — 고지는 마지막 메시지에만 붙인다\nconst chunks = [];\nlet rest = answer;\nwhile (rest.length && chunks.length < MAX_MSG) {\n  if (rest.length <= LIMIT - tail.length) { chunks.push(rest); rest = ''; break; }\n  let cut = rest.lastIndexOf('\\n', LIMIT);\n  if (cut < LIMIT * 0.5) cut = LIMIT;\n  chunks.push(rest.slice(0, cut)); rest = rest.slice(cut).trimStart();\n}\nif (rest.length) { answer = GIVEUP; chunks.length = 0; chunks.push(GIVEUP); }  // 3개 초과 = 정직한 포기 (D-01 5.4절)\nchunks[chunks.length - 1] += tail;\nreturn [{ json: {\n  answer,\n  route: null,                 // 증분 3 (분류)\n  route_reason: null,\n  tool_calls: [],\n  sources,                     // 증분 2 — 본문이 인용한 근거\n  retrieval: g.retrieval,      // 증분 2 — 검색 상태 · 최고 점수 · 임계값 (API-010)\n  clarify: null,\n  handoff_reason: null,\n  guardrail: { input: 'pass', output: 'not_implemented', regenerated: false },\n  notice: NOTICE,\n  generation: failed ? 'failed' : 'ok',\n  thread_id: inp.thread_id ?? null,\n  discord_payload: { messages: chunks, allowed_mentions: { parse: [] } },\n  usage: null                  // chainLlm 출력에 토큰 수가 없다 — 0 으로 두지 않는다\n} }];"
+      },
+      "name": "[N-09] 출구 — 고지 · 전송 형식",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        0
+      ],
+      "id": "c0e00000-0000-4000-8000-000000000006"
+    }
+  ],
+  "connections": {
+    "문의 입력": {
+      "main": [
+        [
+          {
+            "node": "[N-03] 입력 보정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-03] 입력 보정": {
+      "main": [
+        [
+          {
+            "node": "[임시] 규정 검색",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[임시] 규정 검색": {
+      "main": [
+        [
+          {
+            "node": "근거 묶기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "근거 묶기": {
+      "main": [
+        [
+          {
+            "node": "[N-06] 답변 생성",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-06] 답변 생성": {
+      "main": [
+        [
+          {
+            "node": "[N-09] 출구 — 고지 · 전송 형식",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "주 모델 (Anthropic)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "[N-06] 답변 생성",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "서브 모델 (OpenAI)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "[N-06] 답변 생성",
+            "type": "ai_languageModel",
+            "index": 1
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 120
+  }
+}

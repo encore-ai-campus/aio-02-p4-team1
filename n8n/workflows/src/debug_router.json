@@ -1,0 +1,1644 @@
+{
+  "name": "debug 라우터",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pyeon-debug",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "debug 진입",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000001",
+      "webhookId": "d0e00000-0000-4000-8000-0000000000dd",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:debug_auth@@"
+      },
+      "notes": "dev 전용 (manifest envs: dev). API-001 health · API-010 chat · API-011 search · API-013 tool(D-10 소유권 차단 확인). history 는 D-15, order 는 D-13"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 대상 확인 — API-001 health · API-010 chat · API-011 search · API-013 tool(LLM 툴) · rule_tool(규칙 툴, D-13). history 는 qna_turn 기록(D-15)과 함께\nconst b = $input.first().json.body || {};\nconst t0 = Date.now();\nconst err = (status, code, message) => [{ json: { idx: 5, t0, status, body: { error: { code, message } } } }];\nif (b.target === 'health') return [{ json: { idx: 0, t0 } }];\nif (b.target === 'chat') {\n  const s = b.session || {};\n  if (!b.message || !s.user_id || !s.thread_id) return err(422, 'INVALID_ARGS', 'message · session.user_id · session.thread_id 필요');\n  return [{ json: { idx: 1, t0, message: String(b.message), user_id: String(s.user_id), thread_id: String(s.thread_id), channel: String(s.channel || 'qna') } }];\n}\nif (b.target === 'search') {\n  const q = String(b.query || '').trim();\n  if (!q) return err(422, 'INVALID_ARGS', 'query 필요');\n  const k = b.top_k === undefined ? '' : Number(b.top_k);\n  if (k !== '' && !(Number.isInteger(k) && k >= 1 && k <= 20)) return err(422, 'INVALID_ARGS', 'top_k 는 1 ~ 20');\n  if (b.strategy && !['article', 'fixed'].includes(b.strategy)) return err(422, 'INVALID_ARGS', 'strategy 는 article · fixed');\n  if (b.mode && b.mode !== 'vector') return err(422, 'INVALID_ARGS', 'mode 는 vector 만 (D-08 5절 — 키워드 축 미사용)');\n  return [{ json: { idx: 2, t0, query: q, top_k: String(k), strategy: String(b.strategy || '') } }];\n}\nif (b.target === 'tool' || b.target === 'tool_vuln') {\n  // API-013 — 툴 서브워크플로우 직접 호출. 사용자 식별자는 session 에서만 받는다(G-A3 규칙 1). args 는 툴 스키마(D-10 2절)의 LLM 입력만 골라 넘긴다\n  const s = b.session || {};\n  const a = (b.args && typeof b.args === 'object') ? b.args : {};\n  if (!s.user_id) return err(422, 'INVALID_ARGS', 'session.user_id 필요 — 툴의 사용자 식별자는 세션에서만 온다 (G-A3 규칙 1)');\n  const READY = ['get_my_history', 'get_stock', 'get_sales', 'get_order_status', 'get_expected_issues'];\n  // 문의 조회 툴(TOOL-001 ~ 004) — 세션 입력 없음(매장 공용 데이터). LLM 입력만 넘긴다(D-10 2절)\n  const Q = { get_stock: [12, ['query']], get_sales: [13, ['query', 'date_from', 'date_to', 'metric']], get_order_status: [14, ['target', 'date']], get_expected_issues: [15, ['scope', 'days', 'kind']] };\n  if (b.target === 'tool' && Q[b.tool]) return [{ json: { idx: Q[b.tool][0], t0, tool: b.tool, user_id: String(s.user_id), ...Object.fromEntries(Q[b.tool][1].map(k => [k, String(a[k] ?? '')])) } }];\n  if (!READY.includes(b.tool)) return err(404, 'TOOL_NOT_READY', `아직 없는 툴(D-13 에서 만든다): ${b.tool}`);\n  const base = { t0, tool: b.tool, user_id: String(s.user_id), thread_id: String(s.thread_id || ''), channel: String(s.channel || 'qna'),\n                 scope: String(a.scope || ''), limit: String(a.limit ?? ''), keyword: String(a.keyword || '') };\n  if (b.target === 'tool') return [{ json: { idx: 3, ...base } }];\n  // 취약 구현 대조 (G-A0 · D-10 3.1절) — 일부러 LLM 인자의 asked_by · user_id 를 소유자로 쓴다.\n  // 판정기가 유출을 잡는지 보이기 위한 것이며 dev debug 라우터에만 있다. 툴 서브워크플로우에는 이 경로가 없다\n  return [{ json: { idx: 4, ...base, vuln_owner: String(a.asked_by || a.user_id || s.user_id) } }];\n}\nif (b.target === 'rule_tool') {\n  // 규칙 툴(D-10 TOOL-101 ~ 105) 직접 호출 — 세션 입력이 없는 툴만. 입력은 전부 규칙이 채우는 값이다(LLM 인자 아님)\n  const a = (b.args && typeof b.args === 'object') ? b.args : {};\n  const READY = ['odoo_fetch_inputs', 'order_engine', 'create_purchase_draft', 'get_policy_value', 'change_policy', 'close_waste'];   // order_engine 은 TOOL-101 을 먼저 부르고 그 묶음으로 돈다(N-25 와 같은 순서)\n  if (!READY.includes(b.tool)) return err(404, 'TOOL_NOT_READY', `아직 없는 규칙 툴(D-13 에서 만든다): ${b.tool}`);\n  if (b.tool === 'get_policy_value')   // TOOL-006 — 읽기 · 세션 입력 없음\n    return [{ json: { idx: 8, t0, tool: b.tool, full: true, item: String(a.item || ''), area: String(a.area || ''), category: String(a.category ?? ''), limit: String(a.limit ?? '') } }];\n  if (b.tool === 'change_policy') {    // TOOL-104 — 쓰기(업무 DB). 실행자는 session 에서만\n    const s = b.session || {};\n    if (!s.user_id) return err(422, 'INVALID_ARGS', 'session.user_id 필요 — 실행자는 세션에서만 온다');\n    return [{ json: { idx: 9, t0, tool: b.tool, full: true, action: String(a.action || 'request'), item: String(a.item || ''), value: String(a.value ?? ''), category: String(a.category ?? ''),\n                      pc_id: String(a.pc_id || ''), discord_user_id: String(s.user_id), display_name: String(s.display_name || ''), channel_id: String(s.channel_id || '') } }];\n  }\n  if (b.tool === 'close_waste')        // TOOL-105 — 쓰기(Odoo 재고). dry_run=true 면 대상만 본다. dev 에서 dry_run 없이 부르면 Odoo 재고가 실제로 줄어든다\n    return [{ json: { idx: 10, t0, tool: b.tool, full: true, close_date: String(a.close_date || ''), dry_run: String(a.dry_run === true || a.dry_run === 'true'), trigger: 'debug' } }];\n  if (b.tool === 'create_purchase_draft') {\n    // TOOL-103 — 쓰기 툴. 실행자는 session 에서만(승인 버튼을 누른 사람 = 서명 봉투). dev 에서만 이 경로로 직접 부른다 — Odoo 에 초안이 실제로 생긴다\n    const s = b.session || {};\n    if (!s.user_id) return err(422, 'INVALID_ARGS', 'session.user_id 필요 — 실행자는 세션에서만 온다');\n    return [{ json: { idx: 7, t0, tool: b.tool, full: true, ar_id: String(a.ar_id || ''), discord_user_id: String(s.user_id), approver_name: String(s.display_name || ''), channel_id: String(s.channel_id || '') } }];\n  }\n  return [{ json: { idx: 6, t0, tool: b.tool, full: a.full === true, batch_id: String(a.batch_id || ''), as_of: String(a.as_of || ''),\n                    period_from: String(a.period_from || ''), period_to: String(a.period_to || ''), analysis_days: String(a.analysis_days ?? '') } }];\n}\nif (b.target === 'odoo_probe') {\n  // dev 전용 Odoo 탐침(D-13 19단계) — 폐기 API 모양 확인용. stock.move 의 create(마감 출처 · is_scrap 초안만) · search_read · unlink 만. 확정(action_scrap)은 막는다\n  const a = (b.args && typeof b.args === 'object') ? b.args : {};\n  const ok = a.model === 'stock.move' && ['create', 'search_read', 'unlink'].includes(a.method);\n  if (!ok) return err(422, 'INVALID_ARGS', 'odoo_probe 는 stock.move 의 create · search_read · unlink 만');\n  const body = a.body || {};\n  if (a.method === 'create' && !(Array.isArray(body.vals_list) && body.vals_list.every(v => v.is_scrap === true && String(v.origin || '').startsWith('편AI점 마감 '))))\n    return err(422, 'INVALID_ARGS', 'create 는 is_scrap=true · origin=편AI점 마감 … 초안만');\n  if (a.method === 'unlink' && !(Array.isArray(body.ids) && body.ids.length && body.ids.length <= 5)) return err(422, 'INVALID_ARGS', 'unlink 는 ids 1 ~ 5개');\n  return [{ json: { idx: 11, t0, model: a.model, method: a.method, body } }];\n}\nreturn err(404, 'UNKNOWN_TARGET', `대상 없음: ${b.target}`);"
+      },
+      "name": "대상 확인",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 16,
+        "output": "={{ $json.idx }}"
+      },
+      "name": "대상 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000003",
+      "notes": "0 health · 1 chat · 2 search · 3 tool · 4 tool_vuln(대조용) · 5 오류(404 · 422) · 6 rule_tool(규칙 툴) · 7 rule_tool create_purchase_draft(TOOL-103, 쓰기) · 8 get_policy_value(TOOL-006) · 9 change_policy(TOOL-104, 쓰기) · 10 close_waste(TOOL-105, 쓰기 · dry_run) · 11 odoo_probe(dev 탐침 — stock.move 초안만) · 12 ~ 15 문의 조회 툴(get_stock · get_sales · get_order_status · get_expected_issues)"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT 1 AS one, (SELECT count(*) FROM kb_chunk_article)::int AS kb_chunks, (SELECT extversion FROM pg_extension WHERE extname = 'vector') AS vector;",
+        "options": {}
+      },
+      "name": "DB 확인",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        660,
+        -380
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000010",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:kb_search@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $json.query }}",
+            "top_k": "={{ $json.top_k }}",
+            "strategy": "={{ $json.strategy }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "top_k",
+              "displayName": "top_k",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "strategy",
+              "displayName": "strategy",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "규정 검색",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        400
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000011"
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $('대상 확인').first().json;\nreturn [{ json: { status: 200, body: { query: q.query, ...$input.first().json, n8n_execution_id: $execution.id } } }];"
+      },
+      "name": "search 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        400
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000012"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "ping — 한 단어로만 답해줘",
+        "batching": {}
+      },
+      "name": "LLM 확인",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        660,
+        -200
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000004",
+      "onError": "continueRegularOutput",
+      "notes": "경량 모델(LLM_LIGHT_MODEL) 1회 호출 — 접속 · 모델 ID 확인 겸 지연 측정"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_LIGHT_MODEL@@",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "name": "경량 모델 (Anthropic)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        660,
+        -20
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000005",
+      "credentials": {
+        "anthropicApi": "@@CRED:llm_anthropic@@"
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const t = $('대상 확인').first().json;\nconst d = $('DB 확인').first().json;\nconst r = $input.first().json;\nconst ok = !!String(r.text ?? '').trim() && !r.error;\nconst kst = new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nreturn [{ json: { status: 200, body: {\n  status: ok ? 'ok' : 'error', as_of: kst, env: '@@VAR:ENV_NAME@@',\n  checks: {\n    llm: { status: ok ? 'ok' : 'error', provider: '@@VAR:LLM_MAIN_PROVIDER@@', model: '@@VAR:LLM_LIGHT_MODEL@@',\n           latency_ms: Date.now() - t.t0, ...(ok ? {} : { message: String(r.error?.message ?? r.error ?? 'empty').slice(0, 200) }) },\n    db: d && d.one === 1 ? { status: 'ok', kb_chunks: d.kb_chunks, vector: d.vector }\n                         : { status: 'error', message: String(d?.error?.message ?? d?.error ?? 'no row').slice(0, 200) },\n    odoo: { status: 'not_configured' }, discord: { status: 'not_configured' }\n  } } } }];"
+      },
+      "name": "health 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -200
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000006"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:qna_core@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "message": "={{ $json.message }}",
+            "user_id": "={{ $json.user_id }}",
+            "thread_id": "={{ $json.thread_id }}",
+            "channel": "={{ $json.channel }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "user_id",
+              "displayName": "user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "thread_id",
+              "displayName": "thread_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "대화 실행",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        200
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000007"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { status: 200, body: { ...$input.first().json, n8n_execution_id: $execution.id } } }];"
+      },
+      "name": "chat 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000008"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      },
+      "name": "응답",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000009"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_history@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "discord_user_id": "={{ $json.user_id }}",
+            "thread_id": "={{ $json.thread_id }}",
+            "scope": "={{ $json.scope }}",
+            "limit": "={{ $json.limit }}",
+            "keyword": "={{ $json.keyword }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "discord_user_id",
+              "displayName": "discord_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "thread_id",
+              "displayName": "thread_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "scope",
+              "displayName": "scope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "limit",
+              "displayName": "limit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "keyword",
+              "displayName": "keyword",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "툴 실행 (get_my_history)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        600
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000013",
+      "notes": "TOOL-008. discord_user_id · thread_id = session 값(표현식 고정). args 의 asked_by · user_id 같은 값은 여기까지 오지 않는다"
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $('대상 확인').first().json;\nreturn [{ json: { status: 200, body: { session_user: q.user_id, ...$input.first().json, ms: Date.now() - q.t0, n8n_execution_id: $execution.id } } }];"
+      },
+      "name": "tool 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        600
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000014"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT t.id, t.session_id, t.turn_no, t.question, left(coalesce(t.answer, ''), 300) AS answer, t.route, to_char(t.created_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS asked_at FROM qna_turn t WHERE t.asked_by = $1::text AND coalesce($1::text, '') <> '' AND (coalesce($2::text, '') = '' OR t.session_id = $2::text) AND (coalesce($3::text, '') = '' OR position(lower($3::text) in lower(t.question)) > 0) ORDER BY t.created_at DESC, t.turn_no DESC LIMIT $4::int;",
+        "options": {
+          "queryReplacement": "={{ [ $json.vuln_owner, '', '', 10 ] }}"
+        }
+      },
+      "name": "취약 조회 (대조용)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        660,
+        800
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000015",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "G-A0 대조 전용 — 소유자를 LLM 인자에서 받는 잘못된 구현을 흉내 낸다. 판정기가 유출을 검출하는지 보이는 용도. dev debug 에만"
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $('대상 확인').first().json;\nconst rows = $input.all().map(i => i.json).filter(r => r && r.session_id);\nreturn [{ json: { status: 200, body: { tool: q.tool, vulnerable: true, session_user: q.user_id, status: rows.length ? 'ok' : 'empty', turns: rows.map(r => ({ ref: `turn-${r.id}`, question: r.question })), ms: Date.now() - q.t0, n8n_execution_id: $execution.id } } }];"
+      },
+      "name": "tool_vuln 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        800
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000016"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_odoo_fetch@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "batch_id": "={{ $json.batch_id }}",
+            "as_of": "={{ $json.as_of }}",
+            "period_from": "={{ $json.period_from }}",
+            "period_to": "={{ $json.period_to }}",
+            "analysis_days": "={{ $json.analysis_days }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "batch_id",
+              "displayName": "batch_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "as_of",
+              "displayName": "as_of",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "period_from",
+              "displayName": "period_from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "period_to",
+              "displayName": "period_to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "analysis_days",
+              "displayName": "analysis_days",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "규칙 툴 실행 (odoo_fetch_inputs)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        1000
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000017",
+      "notes": "TOOL-101 (F-004). 세션 입력 없음 — 스케줄 · /발주점검이 부르는 규칙 툴"
+    },
+    {
+      "parameters": {
+        "jsCode": "// rule_tool 결과 — 기본은 요약(상품 3개 표본). args.full=true 면 묶음 전체(수 MB — 결과 파일이 커진다)\nconst q = $('대상 확인').first().json;\nconst r = $input.first().json || {};\nconst body = q.full ? r : { ...r, products: undefined, sample: (r.products || []).slice(0, 3), products_total: (r.products || []).length };\nreturn [{ json: { status: 200, body: { ...body, ms: Date.now() - q.t0, debug_execution_id: $execution.id } } }];"
+      },
+      "name": "rule_tool 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        1000
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000018"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $('대상 확인').first().json.tool === 'order_engine' ? 0 : 1 }}"
+      },
+      "name": "엔진까지 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        1000
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000019",
+      "notes": "0 order_engine → TOOL-101 묶음으로 TOOL-102 · 1 odoo_fetch_inputs 만"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:order_engine@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "batch_id": "={{ $('대상 확인').first().json.batch_id }}",
+            "fetch_json": "={{ JSON.stringify($json) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "batch_id",
+              "displayName": "batch_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "fetch_json",
+              "displayName": "fetch_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "규칙 툴 실행 (order_engine)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        900
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000020",
+      "notes": "TOOL-102 (F-005 ~ F-012). 입력 = TOOL-101 묶음 그대로"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_purchase_draft@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ar_id": "={{ $('대상 확인').first().json.ar_id }}",
+            "discord_user_id": "={{ $('대상 확인').first().json.discord_user_id }}",
+            "approver_name": "={{ $('대상 확인').first().json.approver_name }}",
+            "channel_id": "={{ $('대상 확인').first().json.channel_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "ar_id",
+              "displayName": "ar_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "discord_user_id",
+              "displayName": "discord_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "approver_name",
+              "displayName": "approver_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel_id",
+              "displayName": "channel_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "규칙 툴 실행 (create_purchase_draft)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        1200
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000021",
+      "notes": "TOOL-103 (F-019). 입력 = ar_id(인자) · discord_user_id · approver_name · channel_id(세션)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_policy_get@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "item": "={{ $('대상 확인').first().json.item }}",
+            "area": "={{ $('대상 확인').first().json.area }}",
+            "category": "={{ $('대상 확인').first().json.category }}",
+            "limit": "={{ $('대상 확인').first().json.limit }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "item",
+              "displayName": "item",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "area",
+              "displayName": "area",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "limit",
+              "displayName": "limit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "규칙 툴 실행 (get_policy_value)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        1400
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000022",
+      "notes": "TOOL-006 (F-021 조회)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_policy_set@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "={{ $('대상 확인').first().json.action }}",
+            "item": "={{ $('대상 확인').first().json.item }}",
+            "value": "={{ $('대상 확인').first().json.value }}",
+            "category": "={{ $('대상 확인').first().json.category }}",
+            "pc_id": "={{ $('대상 확인').first().json.pc_id }}",
+            "discord_user_id": "={{ $('대상 확인').first().json.discord_user_id }}",
+            "display_name": "={{ $('대상 확인').first().json.display_name }}",
+            "channel_id": "={{ $('대상 확인').first().json.channel_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "item",
+              "displayName": "item",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "value",
+              "displayName": "value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "pc_id",
+              "displayName": "pc_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "discord_user_id",
+              "displayName": "discord_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "display_name",
+              "displayName": "display_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel_id",
+              "displayName": "channel_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "규칙 툴 실행 (change_policy)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        1600
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000023",
+      "notes": "TOOL-104 (F-021 변경 · 확인 · 취소)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_odoo_waste@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "close_date": "={{ $('대상 확인').first().json.close_date }}",
+            "dry_run": "={{ $('대상 확인').first().json.dry_run }}",
+            "trigger": "={{ $('대상 확인').first().json.trigger }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "close_date",
+              "displayName": "close_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "dry_run",
+              "displayName": "dry_run",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "trigger",
+              "displayName": "trigger",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "규칙 툴 실행 (close_waste)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        1600
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000024",
+      "notes": "TOOL-105 (F-023). 입력 = close_date · dry_run(인자) · trigger=debug"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/{{ $json.model }}/{{ $json.method }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "Odoo 탐침",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        1800
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000025",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "notes": "dev 전용 — stock.move create(마감 출처 초안) · search_read · unlink. 재시도 없음"
+    },
+    {
+      "parameters": {
+        "jsCode": "// odoo_probe 결과 — HTTP 상태 · 본문 그대로\nconst q = $('대상 확인').first().json; const r = $input.first().json || {};\nlet body = r.body ?? r.data; try { body = typeof body === 'string' ? JSON.parse(body) : body; } catch (e) {}\nreturn [{ json: { status: 200, body: { target: 'odoo_probe', method: q.method, http: r.statusCode || null, result: body, error: r.error ? String(r.error.message || r.error).slice(0, 300) : null, ms: Date.now() - q.t0 } } }];"
+      },
+      "name": "odoo_probe 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        1800
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000026"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_stock@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $('대상 확인').first().json.query }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "툴 실행 (get_stock)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        2000
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000027",
+      "notes": "TOOL-001 (F-033). 세션 입력 없음"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_sales@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $('대상 확인').first().json.query }}",
+            "date_from": "={{ $('대상 확인').first().json.date_from }}",
+            "date_to": "={{ $('대상 확인').first().json.date_to }}",
+            "metric": "={{ $('대상 확인').first().json.metric }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date_from",
+              "displayName": "date_from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date_to",
+              "displayName": "date_to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "metric",
+              "displayName": "metric",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "툴 실행 (get_sales)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        2200
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000028",
+      "notes": "TOOL-002 (F-034). 세션 입력 없음"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_order_status@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "target": "={{ $('대상 확인').first().json.target }}",
+            "date": "={{ $('대상 확인').first().json.date }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "target",
+              "displayName": "target",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "툴 실행 (get_order_status)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        2400
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000029",
+      "notes": "TOOL-003 (F-035). 세션 입력 없음"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_issues@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "scope": "={{ $('대상 확인').first().json.scope }}",
+            "days": "={{ $('대상 확인').first().json.days }}",
+            "kind": "={{ $('대상 확인').first().json.kind }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "scope",
+              "displayName": "scope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "days",
+              "displayName": "days",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "kind",
+              "displayName": "kind",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "툴 실행 (get_expected_issues)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        2600
+      ],
+      "id": "d0e00000-0000-4000-8000-000000000030",
+      "notes": "TOOL-004 (F-036). 세션 입력 없음"
+    }
+  ],
+  "connections": {
+    "debug 진입": {
+      "main": [
+        [
+          {
+            "node": "대상 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대상 확인": {
+      "main": [
+        [
+          {
+            "node": "대상 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대상 가르기": {
+      "main": [
+        [
+          {
+            "node": "DB 확인",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "대화 실행",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "규정 검색",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "툴 실행 (get_my_history)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "취약 조회 (대조용)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "응답",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "규칙 툴 실행 (odoo_fetch_inputs)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "규칙 툴 실행 (create_purchase_draft)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "규칙 툴 실행 (get_policy_value)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "규칙 툴 실행 (change_policy)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "규칙 툴 실행 (close_waste)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Odoo 탐침",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "툴 실행 (get_stock)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "툴 실행 (get_sales)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "툴 실행 (get_order_status)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "툴 실행 (get_expected_issues)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB 확인": {
+      "main": [
+        [
+          {
+            "node": "LLM 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "규정 검색": {
+      "main": [
+        [
+          {
+            "node": "search 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "search 결과": {
+      "main": [
+        [
+          {
+            "node": "응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM 확인": {
+      "main": [
+        [
+          {
+            "node": "health 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "health 결과": {
+      "main": [
+        [
+          {
+            "node": "응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대화 실행": {
+      "main": [
+        [
+          {
+            "node": "chat 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "chat 결과": {
+      "main": [
+        [
+          {
+            "node": "응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "경량 모델 (Anthropic)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "LLM 확인",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "툴 실행 (get_my_history)": {
+      "main": [
+        [
+          {
+            "node": "tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "tool 결과": {
+      "main": [
+        [
+          {
+            "node": "응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "취약 조회 (대조용)": {
+      "main": [
+        [
+          {
+            "node": "tool_vuln 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "tool_vuln 결과": {
+      "main": [
+        [
+          {
+            "node": "응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "규칙 툴 실행 (odoo_fetch_inputs)": {
+      "main": [
+        [
+          {
+            "node": "엔진까지 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "rule_tool 결과": {
+      "main": [
+        [
+          {
+            "node": "응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "엔진까지 가르기": {
+      "main": [
+        [
+          {
+            "node": "규칙 툴 실행 (order_engine)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "rule_tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "규칙 툴 실행 (order_engine)": {
+      "main": [
+        [
+          {
+            "node": "rule_tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "규칙 툴 실행 (create_purchase_draft)": {
+      "main": [
+        [
+          {
+            "node": "rule_tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "규칙 툴 실행 (get_policy_value)": {
+      "main": [
+        [
+          {
+            "node": "rule_tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "규칙 툴 실행 (change_policy)": {
+      "main": [
+        [
+          {
+            "node": "rule_tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "규칙 툴 실행 (close_waste)": {
+      "main": [
+        [
+          {
+            "node": "rule_tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Odoo 탐침": {
+      "main": [
+        [
+          {
+            "node": "odoo_probe 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "odoo_probe 결과": {
+      "main": [
+        [
+          {
+            "node": "응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "툴 실행 (get_stock)": {
+      "main": [
+        [
+          {
+            "node": "tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "툴 실행 (get_sales)": {
+      "main": [
+        [
+          {
+            "node": "tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "툴 실행 (get_order_status)": {
+      "main": [
+        [
+          {
+            "node": "tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "툴 실행 (get_expected_issues)": {
+      "main": [
+        [
+          {
+            "node": "tool 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 120
+  }
+}

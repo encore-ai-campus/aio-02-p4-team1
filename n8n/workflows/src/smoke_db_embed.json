@@ -1,0 +1,126 @@
+{
+  "name": "D-08 DB · 임베딩 연결 확인",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pyeon-smoke-db-embed",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "name": "진입",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "5d000000-0000-4000-8000-000000000001",
+      "webhookId": "5d000000-0000-4000-8000-0000000000dd",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:debug_auth@@"
+      },
+      "notes": "D-08 DB · 임베딩 연결 4번 실측. dev 전용"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT 1 AS one, (SELECT extversion FROM pg_extension WHERE extname = 'vector') AS vector, current_user AS usr, (SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user) AS bypassrls, (SELECT atttypmod FROM pg_attribute WHERE attrelid = 'kb_chunk_article'::regclass AND attname = 'embedding') AS table_dim;",
+        "options": {}
+      },
+      "name": "DB 확인",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "id": "5d000000-0000-4000-8000-000000000002",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: '@@VAR:EMBED_MODEL@@', input: ['편의점 발주 점검을 시작합니다'] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "임베딩 1건",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "5d000000-0000-4000-8000-000000000003",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "OpenAI 임베딩 API 직접 호출 — 차원을 응답에서 그대로 잰다(D-08 결정 1)"
+    },
+    {
+      "parameters": {
+        "jsCode": "const db = $('DB 확인').first().json;\nconst e = $input.first().json;\nconst vec = e.data && e.data[0] ? e.data[0].embedding : null;\nreturn [{ json: {\n  db: { select1: db.one === 1, vector_ext: db.vector || null, user: db.usr, bypassrls: db.bypassrls },\n  embedding: { model: e.model, dim: vec ? vec.length : null, expected_dim: Number('@@VAR:EMBED_DIM@@'),\n               match: vec ? vec.length === Number('@@VAR:EMBED_DIM@@') : false, tokens: e.usage ? e.usage.total_tokens : null },\n  table_dim: db.table_dim\n} }];"
+      },
+      "name": "결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "5d000000-0000-4000-8000-000000000004"
+    }
+  ],
+  "connections": {
+    "진입": {
+      "main": [
+        [
+          {
+            "node": "DB 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB 확인": {
+      "main": [
+        [
+          {
+            "node": "임베딩 1건",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "임베딩 1건": {
+      "main": [
+        [
+          {
+            "node": "결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60
+  }
+}

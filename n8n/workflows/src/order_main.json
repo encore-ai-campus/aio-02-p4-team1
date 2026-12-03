@@ -1,0 +1,1041 @@
+{
+  "name": "발주 진입 (order_main)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pyeon/order",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "[N-21] 발주 진입",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000001",
+      "webhookId": "a2100000-0000-4000-8000-0000000000dd",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:bot_auth@@"
+      },
+      "notes": "API-003 — 봇 봉투(헤더 X-Pyeon-Bot-Token). 단일 진입(G-A4)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [N-22] 봉투 · 채널 확인 — 단일 진입 뒤 공통 검사(D-12 4절): 봉투 형식 · 발주 채널(F-046) · 흐름 판정. LLM 없음\n// 흐름: /발주점검 → order_check · 버튼 act:approve|reject:<AR> → approval · act:strat:<AR>:<전략> → strategy(F-016) · 그 밖의 명령(/정책 · /근거 등) → 아직 이 진입에 연결 전(unsupported)\n// 아직 없는 공통 검사(D-15 에서 더한다): 멱등(request_id) · 킬 스위치\nconst ORDER = '@@VAR:ORDER_CHANNEL_ID@@';   // 비어 있으면 채널을 가리지 않는다\nconst b = $input.first().json.body || {};\nconst bad = (m) => [{ json: { ok: false, http_status: 400, action: 'ignore', response: { error: { code: 'BAD_ENVELOPE', message: m } } } }];\nif (b.v !== 1) return bad('v 가 1 이 아니다');\nfor (const k of ['request_id', 'kind', 'name', 'guild_id', 'channel_id', 'received_at']) if (b[k] === undefined || b[k] === null || b[k] === '') return bad(`${k} 누락`);\nif (!b.user || !b.user.id) return bad('user.id 누락');\nconst inOrder = !ORDER || b.channel_id === ORDER || b.parent_channel_id === ORDER;\nlet action = 'ignore', ar_id = null, act = null, notice = null;\nconst m = /^act:(approve|reject):(AR-[0-9A-Za-z-]+)$/.exec(String(b.name));\nconst ms = /^act:strat:(AR-[0-9A-Za-z-]+):(cons|bal|aggr)$/.exec(String(b.name));\nif (b.kind === 'command' && b.name === '발주점검') action = inOrder ? 'order_check' : 'notice';\nelse if (b.kind === 'component' && m) { action = inOrder ? 'approval' : 'notice'; act = m[1]; ar_id = m[2]; }\nelse if (b.kind === 'component' && ms) { action = inOrder ? 'strategy' : 'notice'; act = ms[2]; ar_id = ms[1]; }\nelse if (b.kind === 'command' || b.kind === 'component') { action = 'notice'; notice = '아직 준비 중인 기능입니다.'; }\nif (action === 'notice' && !notice) notice = '이 기능은 #발주 채널에서 씁니다.';\nif (['order_check', 'approval', 'strategy', 'notice'].includes(action) && !(b.interaction && b.interaction.token)) return bad('interaction 누락');\nreturn [{ json: { ok: true, http_status: 202, action, notice, ar_id, act, response: { accepted: true, request_id: b.request_id, flow: action },\n  request_id: b.request_id, kind: b.kind, user_id: String(b.user.id), display_name: String(b.user.display_name || ''), can_approve: b.can_approve === true,\n  channel_id: b.channel_id, order_channel: ORDER || b.channel_id, message_id: b.message_id || null,\n  app_id: b.interaction ? b.interaction.application_id : null, itoken: b.interaction ? b.interaction.token : null } }];\n"
+      },
+      "name": "[N-22] 봉투 · 채널 확인",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": "={{ $json.http_status }}"
+        }
+      },
+      "name": "접수 응답",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000003",
+      "notes": "봇에 바로 202 — 처리 결과는 Discord REST 로 따로 보낸다(3초 안 접수, F-046)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [N-23] 권한 검사 — F-045. 승인 · 거절 · 전략 변경(F-016 ①)만 검사한다(점검은 조회일 뿐 — F-002). 권한은 봇이 판정해 봉투에 실은 can_approve 만 본다(D-10 3.3절)\n// 확인하지 못했으면(값 없음) false 로 본다 — 차단. N-28 은 다시 검사하지 않는다(D-12 4절)\nconst j = $('[N-22] 봉투 · 채널 확인').first().json;\nif (['approval', 'strategy'].includes(j.action) && j.can_approve !== true)\n  return [{ json: { ...j, action: 'notice', denied: true, notice: '승인 권한이 없습니다. 발주 채널 권한이 있는 점주 · 지정 승인자만 승인 · 거절 · 수정할 수 있습니다.' } }];\nreturn [{ json: j }];\n"
+      },
+      "name": "[N-23] 권한 검사",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000004"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 5,
+        "output": "={{ ({ order_check: 0, approval: 1, notice: 2, strategy: 3 })[$json.action] ?? 4 }}"
+      },
+      "name": "[N-24] 흐름 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000005",
+      "notes": "0 order_check · 1 approval · 2 안내(권한 없음 · 다른 채널 · 준비 중) · 3 전략 선택(N-28 의 F-016 ⑥) · 4 무시"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://discord.com/api/v10/webhooks/{{ $json.app_id }}/{{ $json.itoken }}/messages/@original",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: '발주 점검을 시작했습니다. 완료되면 이 채널에 계획을 올립니다.', allowed_mentions: { parse: [] } }) }}"
+      },
+      "name": "점검 접수 표시",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -300
+      ],
+      "id": "72100000-0000-4000-8000-000000000006",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "F-002 ① 접수 응답 — 지연 응답(type 5)을 고친다"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:order_check@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "trigger_kind": "manual",
+            "requested_by": "={{ $('[N-23] 권한 검사').first().json.user_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "trigger_kind",
+              "displayName": "trigger_kind",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "requested_by",
+              "displayName": "requested_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[N-25] 발주 점검",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        -300
+      ],
+      "id": "72100000-0000-4000-8000-000000000007",
+      "notes": "F-003 · TOOL-101 · TOOL-102 · F-020 · F-015 본문"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 게시 준비 — 점검 결과를 발주 채널 메시지로. posted = 계획 메시지(승인 · 거절 버튼) · 그 밖 = 결과 문구(진행 중 · 실패)\nconst r = $input.first().json || {}; const j = $('[N-23] 권한 검사').first().json;\nconst body = r.status === 'posted' ? r.payload : { content: r.text || '발주 점검 결과를 확인하지 못했습니다.', allowed_mentions: { parse: [] } };\nreturn [{ json: { url: `https://discord.com/api/v10/channels/${j.order_channel}/messages`, body, status: r.status, batch_id: r.batch_id || null, ar_id: r.ar_id || null } }];\n"
+      },
+      "name": "게시 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -300
+      ],
+      "id": "72100000-0000-4000-8000-000000000008"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "계획 게시",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -300
+      ],
+      "id": "72100000-0000-4000-8000-000000000009",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "F-015 발주 채널 게시 — 실패 시 2회 재시도(F-015 예외)",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH a AS (UPDATE approval_request SET message_id = $2::text WHERE ar_id = $1::text AND $2::text <> '' RETURNING ar_id), b AS (UPDATE order_batch SET plan_message_id = $2::text WHERE batch_id = $3::text AND $2::text <> '' RETURNING batch_id) SELECT (SELECT count(*) FROM a) AS ar_rows, (SELECT count(*) FROM b) AS batch_rows;",
+        "options": {
+          "queryReplacement": "={{ [ $('게시 준비').first().json.ar_id || '', $json.id || '', $('게시 준비').first().json.batch_id || '' ] }}"
+        }
+      },
+      "name": "게시 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1980,
+        -300
+      ],
+      "id": "72100000-0000-4000-8000-000000000010",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "계획 메시지 ID → approval_request.message_id · order_batch.plan_message_id (대체 표시 · 버튼 비활성에 쓴다)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:order_approval@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ar_id": "={{ $('[N-23] 권한 검사').first().json.ar_id }}",
+            "action": "={{ $('[N-23] 권한 검사').first().json.act }}",
+            "discord_user_id": "={{ $('[N-23] 권한 검사').first().json.user_id }}",
+            "approver_name": "={{ $('[N-23] 권한 검사').first().json.display_name }}",
+            "channel_id": "={{ $('[N-23] 권한 검사').first().json.channel_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "ar_id",
+              "displayName": "ar_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "discord_user_id",
+              "displayName": "discord_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "approver_name",
+              "displayName": "approver_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel_id",
+              "displayName": "channel_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[N-28] 승인 처리",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1760,
+        -100
+      ],
+      "id": "72100000-0000-4000-8000-000000000011",
+      "notes": "F-017 · F-018 · TOOL-103(F-019). 수행자 = 세션 user_id(버튼 custom_id 에 사용자 ID 없음)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 결과 전송 목록 — 승인 처리 · 전략 선택(F-016) 결과를 Discord 로(디자인 v1)\n// ① 원래 메시지: 상태 라벨 · 색 · 상태 줄 + 버튼 비활성(orig) — 재검증 불가는 원래 모양으로 되돌림(restore) ② 결과 문구(원래 메시지에 답글) ③ 새 메시지(최종 내역 · 재승인 요청 — rec_ar 로 메시지 ID 기록)\n// 이미 처리 · 대체됨 · 없음 · 재검증 불가는 누른 사람에게만(ephemeral)도 알린다\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 2행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강). 카테고리별 보기 · 수량 수정은 22 · 26단계에서 추가\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: true })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst j = $('[N-23] 권한 검사').first().json; const r = $input.first().json || {};\nconst src = ['원래 메시지 읽기', '원래 메시지 읽기 (전략)'].find(n => $(n).isExecuted); const msg = src ? $(src).first().json : null;\nconst API = 'https://discord.com/api/v10'; const am = { parse: [] }; const at = `${API}/channels/${j.channel_id}/messages/${j.message_id}`;\nconst out = [];\nif (['already', 'superseded', 'not_found', 'unavailable', 'invalid'].includes(r.status))\n  out.push({ method: 'POST', url: `${API}/webhooks/${j.app_id}/${j.itoken}`, body: { content: r.text, flags: 64, allowed_mentions: am } });\nif (j.message_id && msg && msg.id) {\n  if (r.restore) out.push({ method: 'PATCH', url: at, body: { embeds: msg.embeds || [], components: msg.components || [] } });\n  else if (r.orig) out.push({ method: 'PATCH', url: at, body: relabel(msg, r.orig.label, r.orig.color, r.orig.line) });\n  else if (['superseded', 'not_found'].includes(r.status)) out.push({ method: 'PATCH', url: at, body: relabel(msg, '대체됨', 'muted', '새 계획 · 새 승인 요청으로 대체되었습니다') });\n}\nif (r.text && !['already', 'superseded', 'not_found', 'unavailable', 'invalid'].includes(r.status))\n  out.push({ method: 'POST', url: `${API}/channels/${j.channel_id}/messages`, body: { content: r.text, allowed_mentions: am, ...(j.message_id ? { message_reference: { message_id: j.message_id, fail_if_not_exists: false } } : {}) } });\nif (r.new_payload) out.push({ method: 'POST', url: `${API}/channels/${j.channel_id}/messages`, body: r.new_payload, rec_ar: r.rec_ar || '' });\nreturn out.map(x => ({ json: { rec_ar: '', ...x } }));\n"
+      },
+      "name": "결과 전송 목록",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000012"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "결과 전송",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000013",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "버튼 제거 · 결과 답글 · 재승인 요청 · 누른 사람 전용 안내",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 대체 표시 목록 — F-003 ② 새 계획을 게시하면 대체된 이전 계획 · 최종 내역 메시지를 [대체됨](muted) · 버튼 비활성으로. 대상은 order_check 저장 단계가 돌려준다. 없으면 skip 한 건\nconst r = $('[N-25] 발주 점검').first().json || {}; const ch = '@@VAR:ORDER_CHANNEL_ID@@' || $('[N-23] 권한 검사').first().json.order_channel;\nconst ids = [...new Set((r.superseded || []).flatMap(s => [s && s.plan_message_id, s && s.message_id]).filter(Boolean))];\nif (!ids.length) return [{ json: { skip: true } }];\nreturn ids.map(id => ({ json: { skip: false, url: `https://discord.com/api/v10/channels/${ch}/messages/${id}`, new_batch: r.batch_id } }));\n"
+      },
+      "name": "대체 표시 목록",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        -300
+      ],
+      "id": "72100000-0000-4000-8000-000000000018"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.skip ? 1 : 0 }}"
+      },
+      "name": "대체 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2420,
+        -300
+      ],
+      "id": "72100000-0000-4000-8000-000000000019",
+      "notes": "0 대체된 이전 계획 메시지 있음 → 버튼 제거 · 1 없음"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $json.url }}",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "대체 표시",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        -300
+      ],
+      "id": "72100000-0000-4000-8000-000000000020",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "대체된 계획 메시지 버튼 제거(F-003 ②) — 실패해도 계속(눌러도 superseded 안내)",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      }
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:order_strategy@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ar_id": "={{ $('[N-23] 권한 검사').first().json.ar_id }}",
+            "strategy": "={{ $('[N-23] 권한 검사').first().json.act }}",
+            "discord_user_id": "={{ $('[N-23] 권한 검사').first().json.user_id }}",
+            "approver_name": "={{ $('[N-23] 권한 검사').first().json.display_name }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "ar_id",
+              "displayName": "ar_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "strategy",
+              "displayName": "strategy",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "discord_user_id",
+              "displayName": "discord_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "approver_name",
+              "displayName": "approver_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "전략 선택 (N-28)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        150
+      ],
+      "id": "72100000-0000-4000-8000-000000000021",
+      "notes": "N-28 의 F-016 ⑥ 전략 선택 — 새 승인 요청 · 최종 내역 메시지. 결과 전송은 승인 처리와 같은 목록 노드"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://discord.com/api/v10/channels/{{ $json.channel_id }}/messages/{{ $json.message_id }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "원래 메시지 읽기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -100
+      ],
+      "id": "72100000-0000-4000-8000-000000000022",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "누른 메시지(계획 · 최종 내역)의 임베드 · 버튼 — 상태 라벨을 바꾸려고 읽는다(디자인 v1 상태별 색)",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// 재검증 표시 — 승인 · 거절을 누르면 결과를 기다리지 않고 원래 메시지의 버튼을 바로 비활성으로(스타일 가이드 '누른 뒤'). 승인은 [재검증 중] 라벨 · 상태 줄\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 2행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강). 카테고리별 보기 · 수량 수정은 22 · 26단계에서 추가\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: true })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst j = $('[N-23] 권한 검사').first().json; const msg = $input.first().json || {};\nconst body = j.act === 'approve' ? relabel(msg, '재검증 중', 'info', '승인 접수 — 최신 재고 · 단가로 다시 확인하는 중') : relabel(msg, null, null, null);\nreturn [{ json: { url: `https://discord.com/api/v10/channels/${j.channel_id}/messages/${j.message_id}`, body, ok: !!(j.message_id && msg.id) } }];\n"
+      },
+      "name": "재검증 표시",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -100
+      ],
+      "id": "72100000-0000-4000-8000-000000000023"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $json.url }}",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "재검증 표시 전송",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        -100
+      ],
+      "id": "72100000-0000-4000-8000-000000000024",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "누르자마자 버튼 비활성 · 승인은 [재검증 중]",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://discord.com/api/v10/channels/{{ $json.channel_id }}/messages/{{ $json.message_id }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "원래 메시지 읽기 (전략)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        150
+      ],
+      "id": "72100000-0000-4000-8000-000000000025",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "전략을 누른 메시지 — 새 요청을 냈다는 상태 줄 · 버튼 비활성에 쓴다",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// 대체 표시 본문 — 읽어 온 이전 메시지마다 [대체됨] · muted · '새 계획으로 대체됨 → B-…' · 버튼 비활성\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 2행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강). 카테고리별 보기 · 수량 수정은 22 · 26단계에서 추가\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: true })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst list = $('대체 표시 목록').all();\nreturn $input.all().map((it, i) => { const m = it.json || {}; const L = list[i] ? list[i].json : {};\n  return { json: { url: L.url, ok: !!m.id, body: relabel(m, '대체됨', 'muted', `새 계획으로 대체됨 → \\`${L.new_batch}\\``) } }; });\n"
+      },
+      "name": "대체 표시 본문",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -300
+      ],
+      "id": "72100000-0000-4000-8000-000000000026"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "이전 계획 읽기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        -400
+      ],
+      "id": "72100000-0000-4000-8000-000000000027",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "대체된 이전 계획 · 최종 내역 메시지 읽기",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE approval_request SET message_id = $2::text WHERE ar_id = $1::text AND $1::text <> '' AND $2::text <> '' RETURNING ar_id;",
+        "options": {
+          "queryReplacement": "={{ [ $('결과 전송 목록').item.json.rec_ar || '', $json.id || '' ] }}"
+        }
+      },
+      "name": "새 메시지 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2420,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000028",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "최종 내역 · 재승인 요청 메시지 ID → approval_request.message_id (나중에 대체 표시)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 안내 — 권한 없음 · 다른 채널 · 준비 중. 명령(지연 응답 type 5)이면 원래 응답을 고치고, 버튼(type 6)이면 누른 사람에게만(ephemeral) 보낸다\nconst j = $input.first().json; const API = 'https://discord.com/api/v10';\nconst isCmd = j.kind === 'command';\nreturn [{ json: { method: isCmd ? 'PATCH' : 'POST', url: isCmd ? `${API}/webhooks/${j.app_id}/${j.itoken}/messages/@original` : `${API}/webhooks/${j.app_id}/${j.itoken}`,\n  body: { content: j.notice, allowed_mentions: { parse: [] }, ...(isCmd ? {} : { flags: 64 }) } } }];\n"
+      },
+      "name": "안내 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ],
+      "id": "72100000-0000-4000-8000-000000000014"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "name": "안내 전송",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ],
+      "id": "72100000-0000-4000-8000-000000000015",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "상호작용 토큰으로 응답(인증 헤더 불필요)"
+    },
+    {
+      "parameters": {
+        "numberInputs": 4
+      },
+      "name": "전송 모음",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        3080,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000016"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "request_id",
+              "value": "={{ $('[N-23] 권한 검사').first().json.request_id }}",
+              "type": "string"
+            },
+            {
+              "id": "e2",
+              "name": "action",
+              "value": "={{ $('[N-23] 권한 검사').first().json.action }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "[N-32] 처리 끝",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3300,
+        0
+      ],
+      "id": "72100000-0000-4000-8000-000000000017",
+      "notes": "단일 출구(G-A4)"
+    }
+  ],
+  "connections": {
+    "[N-21] 발주 진입": {
+      "main": [
+        [
+          {
+            "node": "[N-22] 봉투 · 채널 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-22] 봉투 · 채널 확인": {
+      "main": [
+        [
+          {
+            "node": "접수 응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "접수 응답": {
+      "main": [
+        [
+          {
+            "node": "[N-23] 권한 검사",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-23] 권한 검사": {
+      "main": [
+        [
+          {
+            "node": "[N-24] 흐름 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-24] 흐름 가르기": {
+      "main": [
+        [
+          {
+            "node": "점검 접수 표시",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "원래 메시지 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "안내 준비",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "원래 메시지 읽기 (전략)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "전략 선택 (N-28)": {
+      "main": [
+        [
+          {
+            "node": "결과 전송 목록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "원래 메시지 읽기 (전략)": {
+      "main": [
+        [
+          {
+            "node": "전략 선택 (N-28)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "원래 메시지 읽기": {
+      "main": [
+        [
+          {
+            "node": "재검증 표시",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "재검증 표시": {
+      "main": [
+        [
+          {
+            "node": "재검증 표시 전송",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "재검증 표시 전송": {
+      "main": [
+        [
+          {
+            "node": "[N-28] 승인 처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "점검 접수 표시": {
+      "main": [
+        [
+          {
+            "node": "[N-25] 발주 점검",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-25] 발주 점검": {
+      "main": [
+        [
+          {
+            "node": "게시 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "게시 준비": {
+      "main": [
+        [
+          {
+            "node": "계획 게시",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "계획 게시": {
+      "main": [
+        [
+          {
+            "node": "게시 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "게시 기록": {
+      "main": [
+        [
+          {
+            "node": "대체 표시 목록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 표시 목록": {
+      "main": [
+        [
+          {
+            "node": "대체 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 가르기": {
+      "main": [
+        [
+          {
+            "node": "이전 계획 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "이전 계획 읽기": {
+      "main": [
+        [
+          {
+            "node": "대체 표시 본문",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 표시 본문": {
+      "main": [
+        [
+          {
+            "node": "대체 표시",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 표시": {
+      "main": [
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-28] 승인 처리": {
+      "main": [
+        [
+          {
+            "node": "결과 전송 목록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "결과 전송 목록": {
+      "main": [
+        [
+          {
+            "node": "결과 전송",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "결과 전송": {
+      "main": [
+        [
+          {
+            "node": "새 메시지 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "새 메시지 기록": {
+      "main": [
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "안내 준비": {
+      "main": [
+        [
+          {
+            "node": "안내 전송",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "안내 전송": {
+      "main": [
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "전송 모음": {
+      "main": [
+        [
+          {
+            "node": "[N-32] 처리 끝",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 600
+  }
+}

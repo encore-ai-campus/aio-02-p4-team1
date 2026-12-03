@@ -1,0 +1,238 @@
+{
+  "name": "적재 — 조항 구조 (kb_ingest_article)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pyeon-kb-ingest-article",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "name": "진입",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "ae000000-0000-4000-8000-000000000001",
+      "webhookId": "ae000000-0000-4000-8000-0000000000dd",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:debug_auth@@"
+      },
+      "notes": "D-08 청킹 전략 적재 — kb_chunk_article. 입력 body.documents[] (n8nctl.py call --files)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 운영 규정 파싱 — 머리말(문서 ID · 버전 · 시행일)과 조항 위치. 조항 머리글은 줄 시작의 '## ' 에서만 인식한다\nfunction parseDoc(name, raw) {\n  const content = String(raw).replace(/\\r\\n/g, '\\n');\n  const lines = content.split('\\n');\n  const meta = {};\n  for (const l of lines) { const m = l.match(/^- (문서 ID|버전|시행일): (.+)$/); if (m) meta[m[1]] = m[2].trim(); }\n  const doc_id = meta['문서 ID'];\n  if (!doc_id) throw new Error(`${name}: 머리말에 문서 ID 가 없다`);\n  const tline = lines.find(l => /^# /.test(l));\n  const title = tline ? tline.slice(2).trim() : name;\n  const arts = []; let pos = 0;\n  for (const l of lines) {\n    let m;\n    if ((m = l.match(/^## 제(\\d+)조 \\((.+)\\)\\s*$/))) arts.push({ no: +m[1], label: `제${m[1]}조`, title: m[2], start: pos });\n    else if ((m = l.match(/^## Q(\\d+)\\. (.+)$/))) arts.push({ no: +m[1], label: `Q${m[1]}`, title: m[2], start: pos });\n    pos += l.length + 1;\n  }\n  arts.forEach((a, i) => {\n    a.end = i + 1 < arts.length ? arts[i + 1].start : content.length;\n    a.article_id = `${doc_id}-${String(a.no).padStart(2, '0')}`;\n    a.body = content.slice(a.start, a.end).split('\\n').slice(1).join('\\n').trim();\n  });\n  return { doc_id, title, version: meta['버전'] || null, effective_date: meta['시행일'] || null, file_name: name,\n           content, char_count: [...content].length, articles: arts };\n}\nconst docsIn = ($input.first().json.body || {}).documents || [];\nif (!docsIn.length) throw new Error('body.documents 가 비어 있다 — n8nctl.py call --files 로 보낸다');\nconst docs = docsIn.map(d => parseDoc(d.name, d.content));\n\n// 전략 A — 조항 구조 기반: 항(①②…) 단위로 자르고, 조각 머리말에 [문서명 조 (제목)] 를 붙인다. 항이 없는 조 · FAQ 는 조 전체 1조각\nconst MARK = /^([①②③④⑤⑥⑦⑧⑨⑩])\\s*/;\nconst chunks = [];\nfor (const d of docs) {\n  let n = 0;\n  for (const a of d.articles) {\n    const head = `[${d.title} ${a.label} (${a.title})]`;\n    const paras = []; let cur = null;\n    for (const line of a.body.split('\\n')) {\n      const t = line.trim(); if (!t) continue;\n      const m = t.match(MARK);\n      if (m) { cur = { para: '①②③④⑤⑥⑦⑧⑨⑩'.indexOf(m[1]) + 1, lines: [t] }; paras.push(cur); }\n      else if (cur) cur.lines.push(t);\n      else { cur = { para: null, lines: [t] }; paras.push(cur); }\n    }\n    for (const p of paras) {\n      chunks.push({ text: `${head} ${p.lines.join(' ')}`, metadata: {\n        strategy: 'article', doc_id: d.doc_id, doc_title: d.title, version: d.version,\n        article_id: a.article_id, article_ids: [a.article_id], article_label: a.label, article_title: a.title,\n        para: p.para, chunk_no: ++n } });\n    }\n  }\n}\nreturn [{ json: { strategy: 'article', table: 'kb_chunk_article',\n  docs: docs.map(d => ({ doc_id: d.doc_id, title: d.title, version: d.version, effective_date: d.effective_date,\n                         file_name: d.file_name, content: d.content, char_count: d.char_count, articles: d.articles.length })),\n  chunks } }];"
+      },
+      "name": "분할",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "ae000000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH d AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(doc_id text, title text, version text, effective_date date, file_name text, content text, char_count int)), up AS (INSERT INTO kb_document (doc_id, title, version, effective_date, file_name, content_sha256, char_count, loaded_at) SELECT doc_id, title, version, effective_date, file_name, encode(sha256(convert_to(content, 'UTF8')), 'hex'), char_count, now() FROM d ON CONFLICT (doc_id) DO UPDATE SET title = EXCLUDED.title, version = EXCLUDED.version, effective_date = EXCLUDED.effective_date, file_name = EXCLUDED.file_name, content_sha256 = EXCLUDED.content_sha256, char_count = EXCLUDED.char_count, loaded_at = now() RETURNING doc_id), del AS (DELETE FROM kb_chunk_article WHERE metadata->>'doc_id' IN (SELECT doc_id FROM d) RETURNING 1) SELECT (SELECT count(*) FROM up)::int AS docs, (SELECT count(*) FROM del)::int AS deleted;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json.docs) ] }}"
+        }
+      },
+      "name": "문서 등록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        0
+      ],
+      "id": "ae000000-0000-4000-8000-000000000003",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "notes": "kb_document upsert + 같은 문서의 기존 조각 삭제 (다시 돌려도 중복 없음)"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: '@@VAR:EMBED_MODEL@@', input: $('분할').first().json.chunks.map(c => c.text) }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "임베딩",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "ae000000-0000-4000-8000-000000000004",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "OpenAI 임베딩 API 직접 호출 — 차원을 응답에서 그대로 잰다(D-08 결정 1)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 임베딩 결과를 조각에 붙인다. 차원이 EMBED_DIM 과 다르면 멈춘다 (D-07 VECTOR(n) 와 대조)\nconst DIM = Number('@@VAR:EMBED_DIM@@');\nconst sp = $('분할').first().json;\nconst e = $input.first().json;\nconst vecs = (e.data || []).sort((a, b) => a.index - b.index).map(d => d.embedding);\nif (vecs.length !== sp.chunks.length) throw new Error(`임베딩 ${vecs.length}건 ≠ 조각 ${sp.chunks.length}건`);\nconst bad = vecs.find(v => v.length !== DIM);\nif (bad) throw new Error(`임베딩 차원 ${bad.length} ≠ EMBED_DIM ${DIM} — D-07 을 고친다`);\nconst rows = sp.chunks.map((c, i) => ({ text: c.text, metadata: c.metadata, embedding: JSON.stringify(vecs[i]) }));\nreturn [{ json: { rows: JSON.stringify(rows), dim: vecs[0].length, model: e.model, tokens: e.usage ? e.usage.total_tokens : null } }];"
+      },
+      "name": "벡터 붙이기",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "ae000000-0000-4000-8000-000000000005"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO kb_chunk_article (text, metadata, embedding) SELECT x->>'text', x->'metadata', (x->>'embedding')::vector FROM jsonb_array_elements($1::jsonb) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.rows ] }}"
+        }
+      },
+      "name": "조각 적재",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "ae000000-0000-4000-8000-000000000006",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT count(*)::int AS rows, count(DISTINCT metadata->>'doc_id')::int AS docs FROM kb_chunk_article;",
+        "options": {}
+      },
+      "name": "행 수",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        0
+      ],
+      "id": "ae000000-0000-4000-8000-000000000007",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const sp = $('분할').first().json;\nconst em = $('벡터 붙이기').first().json;\nconst reg = $('문서 등록').first().json;\nconst cnt = $input.first().json;\nconst lens = sp.chunks.map(c => [...c.text].length);\nconst per = {};\nfor (const c of sp.chunks) per[c.metadata.doc_id] = (per[c.metadata.doc_id] || 0) + 1;\nreturn [{ json: {\n  strategy: sp.strategy, table: sp.table,\n  documents: sp.docs.map(d => ({ doc_id: d.doc_id, file_name: d.file_name, version: d.version, char_count: d.char_count, articles: d.articles, chunks: per[d.doc_id] || 0 })),\n  chunks_built: sp.chunks.length, deleted_before: reg.deleted, table_rows: cnt.rows, table_docs: cnt.docs,\n  chunk_chars: { min: Math.min(...lens), max: Math.max(...lens), avg: Math.round(lens.reduce((a, b) => a + b, 0) / lens.length) },\n  embed: { model: em.model, dim: em.dim, tokens: em.tokens }\n} }];"
+      },
+      "name": "결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        0
+      ],
+      "id": "ae000000-0000-4000-8000-000000000008"
+    }
+  ],
+  "connections": {
+    "진입": {
+      "main": [
+        [
+          {
+            "node": "분할",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "분할": {
+      "main": [
+        [
+          {
+            "node": "문서 등록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "문서 등록": {
+      "main": [
+        [
+          {
+            "node": "임베딩",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "임베딩": {
+      "main": [
+        [
+          {
+            "node": "벡터 붙이기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "벡터 붙이기": {
+      "main": [
+        [
+          {
+            "node": "조각 적재",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "조각 적재": {
+      "main": [
+        [
+          {
+            "node": "행 수",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "행 수": {
+      "main": [
+        [
+          {
+            "node": "결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300
+  }
+}

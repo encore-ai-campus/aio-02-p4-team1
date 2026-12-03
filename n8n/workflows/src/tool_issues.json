@@ -1,0 +1,119 @@
+{
+  "name": "툴 · 예상 이슈 조회 (tool_issues)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "scope"
+            },
+            {
+              "name": "days"
+            },
+            {
+              "name": "kind"
+            }
+          ]
+        }
+      },
+      "name": "이슈 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "70040000-0000-4000-8000-000000000001",
+      "notes": "TOOL-004 get_expected_issues (F-036). LLM 툴(Call Workflow Tool 로 Agent 에 붙는다 — D-15). 읽기 전용 · 세션 입력 없음(매장 공용 데이터, D-10 0.1절). 입력은 D-10 2절 스키마의 LLM 입력만"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 요청 준비 — TOOL-004 get_expected_issues (F-036). LLM 입력 scope('전체' · 카테고리 · 상품) · days(1 ~ 7, 기본 3) · kind(stockout · waste · review · all). 세션 입력 없음\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst bare = s => String(s || '').replace(/^\\[[^\\]]*\\]\\s*/, '').trim().toLowerCase();\n// 다시 계산하지 않는다 — 가장 최근 발주 점검(배치)에 저장된 엔진 결과(batch_item.simulation = F-009 미래 재고 · verdict = F-012)를 읽는다\nconst b = $input.first().json || {};\nconst scope = String(b.scope ?? '').trim(); const kind = String(b.kind || 'all').trim();\nconst days = b.days === undefined || b.days === '' || b.days === null ? 3 : Number(b.days);\nconst errors = [];\nif (scope.length > 50) errors.push('scope 는 50자 이하');\nif (!(Number.isInteger(days) && days >= 1 && days <= 7)) errors.push('days 는 1 ~ 7 정수');\nif (!['stockout', 'waste', 'review', 'all'].includes(kind)) errors.push('kind 는 stockout · waste · review · all');\nconst all = !scope || ['전체', '매장 전체', 'all'].includes(scope.toLowerCase());\nreturn [{ json: { ok: !errors.length, errors, scope: all ? '' : scope, days, kind, t0: Date.now(), as_of: new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00') } }];\n"
+      },
+      "name": "요청 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "70040000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH b AS (SELECT batch_id, status, created_at FROM order_batch WHERE status NOT IN ('running','failed') ORDER BY created_at DESC LIMIT 1) SELECT json_build_object('batch', (SELECT row_to_json(b) FROM b), 'items', (SELECT coalesce(json_agg(json_build_object('product_name', i.product_name, 'category_name', i.category_name, 'verdict', i.verdict,   'reason_code', i.reason_code, 'simulation', i.simulation)), '[]'::json) FROM batch_item i JOIN b ON b.batch_id = i.batch_id   WHERE $1::text = '' OR position(lower($1::text) in lower(i.product_name)) > 0 OR lower(coalesce(i.category_name, '')) = lower($1::text))) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.scope ] }}"
+        }
+      },
+      "name": "배치 · 위험 읽기",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        0
+      ],
+      "id": "70040000-0000-4000-8000-000000000003",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "가장 최근 게시 배치(running · failed 제외)의 batch_item — 다시 계산하지 않는다. 상품명 부분 일치 · 카테고리 이름 같음"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 결과 — 단일 출구. 품절 위험 = 범위 안 첫 품절일이 days 일 안 · 폐기 위험 = days 일 안 폐기 예상 수량 > 0 · 검토 필요 = 판정 review\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst bare = s => String(s || '').replace(/^\\[[^\\]]*\\]\\s*/, '').trim().toLowerCase();\n// 정렬: 날짜 빠른 순 → 수량 큰 순, 최대 15개. 확률(prob)은 엔진이 기대값으로 계산해 따로 없다 — null\nconst p = $('요청 준비').first().json; const x = ($input.first().json || {}).x || {};\nconst out = { tool: 'get_expected_issues', scope: p.scope || '전체', days: p.days, kind: p.kind, as_of: p.as_of };\nif (!p.ok) return [{ json: { ...out, status: 'invalid_args', errors: p.errors } }];\nconst e = ($input.first().json || {}).error;\nif (e) return [{ json: { ...out, status: 'error', error: `업무 DB 조회 실패: ${String(e.message || e).slice(0, 200)}` } }];\nif (!x.batch) return [{ json: { ...out, status: 'no_batch', note: '아직 점검 기록이 없습니다. `/발주점검`을 실행하세요' } }];\nconst kst = s => new Date(Date.parse(s) + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');\nout.batch_at = kst(x.batch.created_at);\nconst today = p.as_of.slice(0, 10);\nif (out.batch_at.slice(0, 10) !== today) out.note = `오늘 점검이 없어 가장 최근 점검(${out.batch_at}) 결과입니다`;\nconst items = [];\nfor (const it of (x.items || [])) {\n  const sim = it.simulation || {}; const dd = Array.isArray(sim.days) ? sim.days.slice(0, p.days) : [];\n  if (['stockout', 'all'].includes(p.kind) && sim.stockout && Number(sim.stockout.day_index) < p.days)\n    items.push({ product: it.product_name, category: it.category_name, kind: 'stockout', expected_date: sim.stockout.date + (sim.stockout.hour !== undefined ? ` ${String(sim.stockout.hour).padStart(2, '0')}시` : ''), prob: null,\n                 qty_at_risk: Math.round(dd.reduce((s, d) => s + (Number(d.unmet) || 0), 0) * 100) / 100 });\n  const w = dd.filter(d => Number(d.waste) > 0);\n  if (['waste', 'all'].includes(p.kind) && w.length)\n    items.push({ product: it.product_name, category: it.category_name, kind: 'waste', expected_date: w[0].date, prob: null, qty_at_risk: Math.round(w.reduce((s, d) => s + Number(d.waste), 0) * 100) / 100 });\n  if (['review', 'all'].includes(p.kind) && it.verdict === 'review')\n    items.push({ product: it.product_name, category: it.category_name, kind: 'review', expected_date: null, prob: null, qty_at_risk: null, reason_code: it.reason_code });\n}\nconst ord = { stockout: 0, waste: 1, review: 2 };\nitems.sort((a, b) => (a.expected_date || '9999').localeCompare(b.expected_date || '9999') || ord[a.kind] - ord[b.kind] || (b.qty_at_risk || 0) - (a.qty_at_risk || 0));\nout.counts = { stockout: items.filter(i => i.kind === 'stockout').length, waste: items.filter(i => i.kind === 'waste').length, review: items.filter(i => i.kind === 'review').length };\nout.items = items.slice(0, 15); if (items.length > 15) out.items_note = `위험 ${items.length}건 중 빠른 순 15건`;\nout.status = 'ok';\nreturn [{ json: out }];\n"
+      },
+      "name": "이슈 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "70040000-0000-4000-8000-000000000004"
+    }
+  ],
+  "connections": {
+    "이슈 입력": {
+      "main": [
+        [
+          {
+            "node": "요청 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "요청 준비": {
+      "main": [
+        [
+          {
+            "node": "배치 · 위험 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "배치 · 위험 읽기": {
+      "main": [
+        [
+          {
+            "node": "이슈 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60
+  }
+}

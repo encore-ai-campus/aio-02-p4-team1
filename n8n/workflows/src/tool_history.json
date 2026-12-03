@@ -1,0 +1,125 @@
+{
+  "name": "툴 · 내 대화 이력 (tool_history)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "discord_user_id"
+            },
+            {
+              "name": "thread_id"
+            },
+            {
+              "name": "scope"
+            },
+            {
+              "name": "limit"
+            },
+            {
+              "name": "keyword"
+            }
+          ]
+        }
+      },
+      "name": "이력 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "70a10000-0000-4000-8000-000000000001",
+      "notes": "TOOL-008 get_my_history (F-028 대화 이력). 세션 필드 discord_user_id · thread_id 는 호출하는 쪽이 세션에서 넣는다 — $fromAI 금지 (manifest session_fields · check G-A3)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 입력 확인 — discord_user_id · thread_id 는 세션 값(호출하는 쪽이 표현식으로 고정). scope · limit · keyword 만 LLM 입력\nconst j = $input.first().json;\nconst uid = String(j.discord_user_id ?? '').trim();\nconst scope = j.scope === 'thread' ? 'thread' : 'mine';\nconst limit = Math.min(Math.max(parseInt(j.limit, 10) || 5, 1), 10);\nconst keyword = String(j.keyword ?? '').trim().slice(0, 50);\nconst cur = String(j.thread_id ?? '').trim();\nreturn [{ json: { ok: !!uid, uid, cur, thread: scope === 'thread' ? cur : '', scope, limit, keyword, t0: Date.now() } }];"
+      },
+      "name": "입력 확인",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "70a10000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT t.id, t.session_id, t.turn_no, t.question, left(coalesce(t.answer, ''), 300) AS answer, t.route, to_char(t.created_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS asked_at FROM qna_turn t WHERE t.asked_by = $1::text AND coalesce($1::text, '') <> '' AND (coalesce($2::text, '') = '' OR t.session_id = $2::text) AND (coalesce($3::text, '') = '' OR position(lower($3::text) in lower(t.question)) > 0) ORDER BY t.created_at DESC, t.turn_no DESC LIMIT $4::int;",
+        "options": {
+          "queryReplacement": "={{ [ $json.uid, $json.thread, $json.keyword, $json.limit ] }}"
+        }
+      },
+      "name": "이력 조회",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        0
+      ],
+      "id": "70a10000-0000-4000-8000-000000000003",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "소유권 = 쿼리 조건 WHERE asked_by = $1 (세션 사용자). 검증 코드가 아니라 쿼리 자체에 붙인다 (D-10 3절 규칙 2)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 결과 정리 — 단일 출구. LLM 에 필요한 것만 돌려준다. Discord ID(질문자 · 스레드)는 돌려주지 않는다 (REG-053 · F-043) — ref 는 내부 일련번호\nconst p = $('입력 확인').first().json;\nconst rows = $input.all().map(i => i.json).filter(r => r && r.session_id);\nconst kst = new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nreturn [{ json: {\n  status: !p.ok ? 'no_session' : rows.length ? 'ok' : 'empty', tool: 'get_my_history', as_of: kst, scope: p.scope, limit: p.limit,\n  turns: rows.map(r => ({ ref: `turn-${r.id}`, this_thread: r.session_id === p.cur, asked_at: r.asked_at, question: r.question, answer: r.answer, route: r.route })),\n  elapsed_ms: Date.now() - p.t0\n} }];"
+      },
+      "name": "결과 정리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "70a10000-0000-4000-8000-000000000004",
+      "notes": "단일 출구"
+    }
+  ],
+  "connections": {
+    "이력 입력": {
+      "main": [
+        [
+          {
+            "node": "입력 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "입력 확인": {
+      "main": [
+        [
+          {
+            "node": "이력 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "이력 조회": {
+      "main": [
+        [
+          {
+            "node": "결과 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 30
+  }
+}

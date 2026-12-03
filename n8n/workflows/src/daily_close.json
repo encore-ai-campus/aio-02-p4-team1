@@ -1,0 +1,261 @@
+{
+  "name": "일일 마감 (daily_close)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 23
+            }
+          ]
+        }
+      },
+      "name": "[N-51] 마감 진입",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "75100000-0000-4000-8000-000000000001",
+      "notes": "F-023 — 매일 23:00 KST [설정]. 단일 트리거(G-A4). 하루 1회는 TOOL-105 의 daily_close 선점이 보장"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_odoo_waste@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "close_date": "",
+            "dry_run": "false",
+            "trigger": "schedule"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "close_date",
+              "displayName": "close_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "dry_run",
+              "displayName": "dry_run",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "trigger",
+              "displayName": "trigger",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[TOOL-105] 마감 폐기",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "75100000-0000-4000-8000-000000000002",
+      "notes": "TOOL-105 close_waste — 오늘(KST) · Odoo 폐기 확정"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 마감 메시지 — F-023 결과를 발주 채널에 한 줄 요약(태그 없음). 실패 · 일부 실패는 오류 알림 문구(F-047)를 붙인다\n// 같은 날 이미 끝났거나 다른 실행이 진행 중(skipped)이면 보내지 않는다. 일일 보고(F-037 · N-52 요약)는 다음 단계\nconst ORDER = '@@VAR:ORDER_CHANNEL_ID@@';\nconst r = $input.first().json || {};\nif (r.status === 'skipped') return [{ json: { skip: true, status: r.status } }];\nconst lines = [`**[일일 마감]** ${r.summary || r.close_date + ' ' + r.status}`];\nconst top = ((r.waste && r.waste.by_product) || []).slice(0, 10).map(x => `- ${x.name} ${x.qty}개`);\nif (top.length) lines.push(...top);\nif (r.alert) lines.push('', r.alert);\nif (r.status === 'invalid_args') lines.push(`입력 오류: ${(r.errors || []).join(' / ')}`);\nlet content = lines.join('\\n'); if (content.length > 1950) content = content.slice(0, 1940) + '\\n…';\nreturn [{ json: { skip: false, status: r.status, url: `https://discord.com/api/v10/channels/${ORDER}/messages`, body: { content, allowed_mentions: { parse: [] } } } }];\n"
+      },
+      "name": "마감 메시지",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "75100000-0000-4000-8000-000000000003"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.skip ? 1 : 0 }}"
+      },
+      "name": "마감 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "75100000-0000-4000-8000-000000000004",
+      "notes": "0 결과 게시(실패 · 일부 실패는 오류 알림 포함) · 1 이미 끝남 · 진행 중 → 끝"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method || 'POST' }}",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "name": "마감 게시",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        -100
+      ],
+      "id": "75100000-0000-4000-8000-000000000005",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "발주 채널 게시(태그 없음) — 2회 재시도"
+    },
+    {
+      "parameters": {
+        "numberInputs": 2
+      },
+      "name": "전송 모음",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "75100000-0000-4000-8000-000000000006"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "flow",
+              "value": "daily_close",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "[N-32] 처리 끝",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1320,
+        0
+      ],
+      "id": "75100000-0000-4000-8000-000000000007",
+      "notes": "단일 출구(G-A4)"
+    }
+  ],
+  "connections": {
+    "[N-51] 마감 진입": {
+      "main": [
+        [
+          {
+            "node": "[TOOL-105] 마감 폐기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[TOOL-105] 마감 폐기": {
+      "main": [
+        [
+          {
+            "node": "마감 메시지",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "마감 메시지": {
+      "main": [
+        [
+          {
+            "node": "마감 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "마감 가르기": {
+      "main": [
+        [
+          {
+            "node": "마감 게시",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "마감 게시": {
+      "main": [
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "전송 모음": {
+      "main": [
+        [
+          {
+            "node": "[N-32] 처리 끝",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 600
+  }
+}

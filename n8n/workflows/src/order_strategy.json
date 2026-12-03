@@ -1,0 +1,188 @@
+{
+  "name": "전략 선택 (order_strategy)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "ar_id"
+            },
+            {
+              "name": "strategy"
+            },
+            {
+              "name": "discord_user_id"
+            },
+            {
+              "name": "approver_name"
+            }
+          ]
+        }
+      },
+      "name": "전략 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "72600000-0000-4000-8000-000000000001",
+      "notes": "F-016 전략 선택 — order_main 이 권한 검사(N-23) 뒤에 부른다. 수행자는 세션"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH cur AS (SELECT ar_id, batch_id, seq, status, strategy, lines, total_amount, decision FROM approval_request WHERE ar_id = $1::text) SELECT json_build_object('cur', (SELECT row_to_json(cur) FROM cur), 'max_seq', (SELECT max(seq) FROM approval_request WHERE batch_id = (SELECT batch_id FROM cur)), 'items', (SELECT coalesce(json_agg(json_build_object('product_id', i.product_id, 'product_name', i.product_name, 'category_name', i.category_name,   'verdict', i.verdict, 'strategies', i.strategies, 'cost', i.profit_table->'cost', 'supplier_id', i.profit_table->'supplier_id') ORDER BY i.product_id), '[]'::json)   FROM batch_item i WHERE i.batch_id = (SELECT batch_id FROM cur) AND i.verdict IN ('recommend', 'none'))) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.ar_id || '' ] }}"
+        }
+      },
+      "name": "계획 읽기",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "id": "72600000-0000-4000-8000-000000000002",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "승인 요청 · 같은 배치의 추천 · 발주 불필요 상품 전략 값(batch_item). 검토 필요는 빼고 수량 수정(F-016 ⑦)으로만"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 전략 계산 — F-016 ⑥ 전략 선택: 계획의 추천 상품 수량을 고른 전략 값(엔진 F-011 결과 · batch_item.strategies)으로 바꾼다. 다시 계산하지 않는다\n// 대상 = 추천 + 발주 불필요(그 전략에서 수량이 생기면 넣는다 — 계획 메시지의 전략 합계와 같은 범위). 검토 필요는 빼고 수량 수정(⑦)으로만\n// 추천 상품에 그 전략이 없으면(공격 적용 불가) 균형 값으로 두고 경고. 수량 0 은 줄에서 뺀다. 공급처 = 이전 줄 → batch_item.profit_table.supplier_id\n// 결과 = 새 승인 요청(이전 요청 무효) — 최종 내역에도 전략 버튼 3개를 그대로 두어 다시 바꿀 수 있다\nconst inp = $('전략 입력').first().json; const x = ($input.first().json || {}).x || {};\nconst s = inp.strategy; const cur = x.cur;\nconst NAME = { cons: '보수', bal: '균형', aggr: '공격' };\nif (!['cons', 'bal', 'aggr'].includes(s)) return [{ json: { ok: false, status: 'invalid', text: '알 수 없는 전략입니다.' } }];\nif (!cur) return [{ json: { ok: false, status: 'not_found', text: '승인 요청을 찾지 못했습니다.' } }];\nif (cur.status !== 'open' || cur.decision) return [{ json: { ok: false, status: 'superseded', text: '새 계획으로 대체되었거나 이미 처리된 계획입니다. 최신 계획에서 고치세요.' } }];\nconst sup = new Map((cur.lines || []).map(l => [l.product_id, l.supplier_id]));\nconst lines = [], warn = [];\nfor (const it of (x.items || [])) {\n  let st = it.strategies && it.strategies[s]; let used = s;\n  if ((!st || !Number.isFinite(Number(st.q))) && it.verdict === 'recommend') { st = it.strategies && it.strategies.bal; used = 'bal'; if (st) warn.push(`${it.product_name}: ${NAME[s]} 전략 없음 — 균형 값`); }\n  if (!st || !(Number(st.q) > 0)) continue;\n  const cost = Number(it.cost) || null; const sid = sup.get(it.product_id) ?? it.supplier_id ?? null;\n  if (!(Number(sid) > 0)) { warn.push(`${it.product_name}: 공급처 없음 — 줄에서 뺌`); continue; }\n  lines.push({ product_id: it.product_id, name: it.product_name, category: it.category_name, qty: Number(st.q), amount: Math.round(Number(st.amount ?? (st.q * (cost || 0)))),\n    unit_cost: cost, supplier_id: sid, strategy: used, ...(it.verdict === 'none' ? { note: 'engine_none' } : {}), warnings: [] });\n}\nconst total = lines.reduce((a, l) => a + l.amount, 0);\nconst seq = Number(x.max_seq) + 1; const ar_id = `AR-${cur.batch_id.slice(2)}-${seq}`;\nreturn [{ json: { ok: true, strategy: s, cur, ar_id, seq, lines, total, warn, prev_total: Number(cur.total_amount), prev_strategy: cur.strategy, prev_lines: (cur.lines || []).length } }];\n"
+      },
+      "name": "전략 계산",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "72600000-0000-4000-8000-000000000003"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.ok ? 0 : 1 }}"
+      },
+      "name": "계산 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "72600000-0000-4000-8000-000000000004",
+      "notes": "0 새 요청 기록 · 1 대체됨 · 처리됨 · 없음 → 결과"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH old AS (UPDATE approval_request SET status = 'superseded' WHERE ar_id = $1::text AND status = 'open' AND decision IS NULL RETURNING ar_id, batch_id), na AS (INSERT INTO approval_request (ar_id, batch_id, seq, parent_ar_id, created_reason, status, strategy, lines, total_amount, created_by)  SELECT $2::text, old.batch_id, $3::int, old.ar_id, 'strategy', 'open', $4::text, $5::jsonb, $6::numeric, $7::text FROM old RETURNING ar_id) SELECT json_build_object('new_ar', (SELECT ar_id FROM na)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.cur.ar_id, $json.ar_id, $json.seq, $json.strategy, JSON.stringify($json.lines), $json.total, $('전략 입력').first().json.discord_user_id ] }}"
+        }
+      },
+      "name": "전략 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        -100
+      ],
+      "id": "72600000-0000-4000-8000-000000000005",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "이전 요청 superseded(열린 · 결정 전일 때만) + 새 요청(created_reason strategy) — 한 문장. 동시에 두 번 눌러도 하나만"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 전략 결과 — 단일 출구. ok = 새 승인 요청(created_reason strategy) · SCR-107 최종 내역 임베드(디자인 v1): 적용 전략 · 바뀐 상품 이전 → 이후 · 합계(차액) · 경고 · 버튼 2행\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 2행 — 1행 전략 3(회색, 지금 전략만 비활성 · 강조 아님) · 2행 승인 · 초안 만들기(초록) · 거절(빨강). 카테고리별 보기 · 수량 수정은 22 · 26단계에서 추가\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: 2, label: `발주 전략(${SN[k]})`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off || k === cur })) },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off }] }];\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: true })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst c = $('전략 계산').first().json; const w = $('전략 기록').isExecuted ? (($('전략 기록').first().json || {}).x || {}) : {};\nif (!c.ok) return [{ json: { status: c.status, text: c.text } }];\nif (!w.new_ar) return [{ json: { status: 'superseded', text: '그 사이 계획이 바뀌었습니다. 최신 계획에서 고치세요.' } }];\nconst inp = $('전략 입력').first().json; const who = inp.approver_name || '승인자';\nconst prev = new Map((c.cur.lines || []).map(l => [l.product_id, l])); const now = new Map(c.lines.map(l => [l.product_id, l]));\nconst ids = [...new Set([...prev.keys(), ...now.keys()])];\nconst ch = ids.map(id => { const a = prev.get(id), b = now.get(id); return { name: (b || a).name, from: a ? a.qty : null, to: b ? b.qty : null, amt: b ? b.amount : 0, d: Math.abs((b ? b.amount : 0) - (a ? a.amount : 0)) }; })\n  .filter(x => x.from !== x.to).sort((x, y) => y.d - x.d);\nconst L = [`배치 \\`${c.cur.batch_id}\\` · 승인 요청 \\`${c.ar_id}\\``, '', `적용 전략: **${SN[c.strategy]}** · ${who}님이 전략 보기로 전 상품을 ${SN[c.strategy]} 값으로 변경`, ''];\nfor (const x of ch.slice(0, 8)) L.push(`${x.name}  ${x.from ?? '없음'} → **${x.to ?? '없음'}** · ${won(x.amt)}`);\nif (ch.length > 8) L.push(`외 ${ch.length - 8}건`);\nif (!ch.length) L.push('바뀐 수량이 없습니다.');\nL.push('-# 목록 밖 상품도 같은 전략으로 바뀌었습니다', '', `**합계 ${won(c.prev_total)} → ${won(c.total)} (${signWon(c.total - c.prev_total)})** · ${c.lines.length}종`);\nif (c.warn.length) { L.push('', `**경고 ${c.warn.length}건** (반영은 되었습니다)`, ...c.warn.slice(0, 5), ...(c.warn.length > 5 ? [`외 ${c.warn.length - 5}건`] : []), '정책을 벗어난 수량은 공급처가 거절할 수 있습니다.'); }\nconst embed = { title: c.warn.length ? `[경고 ${c.warn.length}건] 최종 내역 확인 · 새 승인 요청` : '[승인 대기] 최종 내역 확인 · 새 승인 요청',\n  description: clip(L.join('\\n'), 4000), color: c.warn.length ? COLOR.warning : COLOR.info, footer: { text: FOOT_RULE } };\nconst components = c.lines.length ? orderButtons(c.ar_id, c.strategy) : [orderButtons(c.ar_id, c.strategy)[0], { type: 1, components: [{ type: 2, style: 4, label: '거절', custom_id: `act:reject:${c.ar_id}` }] }];\nreturn [{ json: { status: 'ok', ar_id: c.ar_id, strategy: c.strategy, total: c.total, lines: c.lines.length, rec_ar: c.ar_id,\n  orig: { label: null, color: null, line: `${who}님이 ${SN[c.strategy]} 전략으로 바꿔 새 승인 요청을 냈습니다 — 아래 최종 내역에서 승인하세요` },\n  new_payload: { embeds: [embed], components, allowed_mentions: { parse: [] } } } }];\n"
+      },
+      "name": "전략 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "72600000-0000-4000-8000-000000000006"
+    }
+  ],
+  "connections": {
+    "전략 입력": {
+      "main": [
+        [
+          {
+            "node": "계획 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "계획 읽기": {
+      "main": [
+        [
+          {
+            "node": "전략 계산",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "전략 계산": {
+      "main": [
+        [
+          {
+            "node": "계산 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "계산 가르기": {
+      "main": [
+        [
+          {
+            "node": "전략 기록",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "전략 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "전략 기록": {
+      "main": [
+        [
+          {
+            "node": "전략 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60
+  }
+}
