@@ -16,6 +16,15 @@
             },
             {
               "name": "channel"
+            },
+            {
+              "name": "guild_id"
+            },
+            {
+              "name": "qna_channel_id"
+            },
+            {
+              "name": "request_id"
             }
           ]
         }
@@ -27,21 +36,282 @@
         0,
         0
       ],
-      "id": "c0e00000-0000-4000-8000-000000000001",
-      "notes": "qna_main(API-002) · debug_router chat(API-010) 이 부른다. 세션 필드(user_id · thread_id · channel)는 진입 쪽이 봉투에서 넣는다 — LLM 이 정하지 않는다(G-A3 1)"
+      "id": "73000000-0000-4000-8000-000000000001",
+      "notes": "qna_main [N-05] 이 부른다. user_id · thread_id 는 봉투(세션)에서 — LLM 이 정하지 않는다"
     },
     {
       "parameters": {
-        "jsCode": "// [N-03] 입력 보정 (단일 진입 쪽 공통 검사). 증분 1: 공백 정리 · 길이 상한만\nconst MAX_LEN = 1000;   // /문의 옵션 max_length 와 같다 (bot/commands.mjs)\nconst j = $input.first().json;\nconst message = String(j.message ?? '').replace(/\\s+/g, ' ').trim().slice(0, MAX_LEN);\nreturn [{ json: { ...j, message } }];"
+        "jsCode": "// [N-03] 입력 보정 — 공통 입력 검사 단일 지점(F-043 · G-A4). N-04 ~ N-08 은 여기서 나간 message 만 쓴다\n// ③ 식별자 제거(NFR-016 · REG-053): Discord 멘션(<@…> · <@&…> · <#…>) · @everyone · @here · 17 ~ 20자리 숫자(사용자 · 채널 ID) → LLM 입력에서 뺀다\n// ④ 길이 상한 1000자(/문의 옵션 max_length 와 같다). ① 범위 밖 · ② 실행 지시는 분류(INT-003 · INT-004 고정 문구)가 맡는다 — 애매하면 통과시키고 F-044 가 다시 본다\nconst MAX_LEN = 1000;\nconst j = $input.first().json;\nconst raw = String(j.message ?? '');\nlet ids = 0;\nlet m = raw.replace(/<(@[!&]?|#)\\d{5,25}>/g, () => { ids++; return ''; })\n           .replace(/@(everyone|here)\\b/g, () => { ids++; return ''; })\n           .replace(/(?<!\\d)\\d{17,20}(?!\\d)/g, () => { ids++; return '[ID]'; });\nm = m.replace(/\\s+/g, ' ').trim();\nconst truncated = m.length > MAX_LEN;\nconst message = m.slice(0, MAX_LEN);\nconst flags = [...(ids ? ['identifier_removed'] : []), ...(truncated ? ['truncated'] : [])];\nreturn [{ json: { ...j, message, input_guard: { status: flags.length ? 'fixed' : 'pass', flags, removed: ids } } }];\n"
       },
       "name": "[N-03] 입력 보정",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        240,
+        220,
         0
       ],
-      "id": "c0e00000-0000-4000-8000-000000000002"
+      "id": "73000000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_history@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "discord_user_id": "={{ $('문의 입력').first().json.user_id }}",
+            "thread_id": "={{ $('문의 입력').first().json.thread_id }}",
+            "scope": "thread",
+            "limit": "6",
+            "keyword": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "discord_user_id",
+              "displayName": "discord_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "thread_id",
+              "displayName": "thread_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "scope",
+              "displayName": "scope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "limit",
+              "displayName": "limit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "keyword",
+              "displayName": "keyword",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "이력 복원",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        330,
+        150
+      ],
+      "id": "73000000-0000-4000-8000-000000000029",
+      "notes": "F-028 · TOOL-008 — 같은 스레드 본인 질문 최근 6턴. 사용자 · 스레드는 세션(봉투)에서 표현식으로 고정(G-A3)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 분류 준비 — [N-04] 사용자 메시지 틀의 값(D-11 4.2절). [오늘] = KST 날짜 · [앞 대화] = 같은 스레드 본인 질문 최근 6턴(F-028 · TOOL-008)\n// 앞 대화는 질문과 조회 대상만 넣는다(답변은 뺀다 — D-11 4절). 이력 조회가 실패하면 맥락 없이 간다(F-028 예외 — 대상이 불명확하면 분류가 되묻는다)\nconst j = $('[N-03] 입력 보정').first().json; const h = $('이력 복원').first().json || {};\nconst today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);\nconst turns = Array.isArray(h.turns) ? [...h.turns].reverse() : [];\nconst tg = t => { const x = t.targets || {}; return ['product', 'category', 'date_from', 'date_to', 'policy_item'].map(k => x[k]).filter(Boolean).join(' · '); };\nconst history_text = turns.map(t => `- ${String(t.question || '').slice(0, 200)}${tg(t) ? ` (대상: ${tg(t)})` : ''}`).join('\\n');\nreturn [{ json: { ...j, today, history_text, history: { status: h.status || 'error', turns: turns.length } } }];\n"
+      },
+      "name": "분류 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "73000000-0000-4000-8000-000000000003"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=[오늘] {{ $json.today }}\n[앞 대화]\n{{ $json.history_text || '(없음)' }}\n[질문]\n{{ $json.message }}",
+        "hasOutputParser": true,
+        "needsFallback": true,
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "@@PROMPT:classify@@"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "name": "[N-04] 의도 분류",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        660,
+        0
+      ],
+      "id": "73000000-0000-4000-8000-000000000004",
+      "onError": "continueRegularOutput",
+      "notes": "F-030 — 경량 모델 + OpenAI 폴백 · 구조화 출력(D-11 4.1절). 실패는 재시도 없이 handoff(분류 판정)"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_LIGHT_MODEL@@",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "name": "경량 모델 (Anthropic)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        560,
+        220
+      ],
+      "id": "73000000-0000-4000-8000-000000000005",
+      "credentials": {
+        "anthropicApi": "@@CRED:llm_anthropic@@"
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "@@VAR:LLM_SUB_MODEL@@",
+          "mode": "id"
+        },
+        "responsesApiEnabled": "@@VAR:LLM_RESPONSES_API@@",
+        "options": {}
+      },
+      "name": "분류 서브 모델 (OpenAI)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        680,
+        220
+      ],
+      "id": "73000000-0000-4000-8000-000000000006",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"route\",\n    \"intent\",\n    \"confidence\",\n    \"reason\"\n  ],\n  \"properties\": {\n    \"route\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"faq\",\n        \"rag\",\n        \"db\",\n        \"compound\",\n        \"handoff\"\n      ]\n    },\n    \"intent\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"INT-001\",\n        \"INT-002\",\n        \"INT-003\",\n        \"INT-004\",\n        \"INT-005\",\n        \"INT-006\",\n        \"INT-007\",\n        \"INT-008\",\n        \"INT-009\",\n        \"INT-010\",\n        \"INT-011\",\n        \"INT-012\",\n        \"INT-013\",\n        \"INT-014\",\n        \"INT-015\"\n      ]\n    },\n    \"confidence\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"high\",\n        \"low\"\n      ]\n    },\n    \"reason\": {\n      \"type\": \"string\",\n      \"maxLength\": 80\n    },\n    \"targets\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"product\": {\n          \"type\": \"string\"\n        },\n        \"category\": {\n          \"type\": \"string\"\n        },\n        \"date_from\": {\n          \"type\": \"string\"\n        },\n        \"date_to\": {\n          \"type\": \"string\"\n        },\n        \"policy_item\": {\n          \"type\": \"string\"\n        }\n      }\n    },\n    \"clarify\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"question\": {\n          \"type\": \"string\",\n          \"maxLength\": 60\n        },\n        \"options\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"maxItems\": 3\n        }\n      }\n    }\n  }\n}"
+      },
+      "name": "분류 형식",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        800,
+        220
+      ],
+      "id": "73000000-0000-4000-8000-000000000007",
+      "notes": "D-11 4.1절 출력 스키마 그대로"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 분류 판정 — [N-04] 구조화 출력을 규칙으로 검증한다(D-11 4.1절). LLM 출력을 그대로 믿지 않는다\n// ① 파싱 실패 · 스키마 위반 → handoff(classify_failed, 재시도 없음) ② route 가 정본 — intent 가 그 경로 인텐트가 아니면 버림(route_conflict)\n// ③ confidence low + clarify 있음 → 되묻기 후보(want_clarify, 횟수는 다음 노드가 센다) · low + clarify 없음 → handoff ④ targets 날짜는 YYYY-MM-DD 만\nconst p = $('분류 준비').first().json; const r = $input.first().json || {};\nconst ROUTES = { faq: ['INT-001', 'INT-002', 'INT-003', 'INT-004'], rag: ['INT-010'], db: ['INT-005', 'INT-006', 'INT-007', 'INT-008', 'INT-009', 'INT-015'],\n  compound: ['INT-011', 'INT-012'], handoff: ['INT-013', 'INT-014'] };\nconst o = r.output && typeof r.output === 'object' ? r.output : null;\nconst base = { message: p.message, today: p.today, history_text: p.history_text };\nif (!o || r.error || !ROUTES[o.route] || !['high', 'low'].includes(o.confidence))\n  return [{ json: { ...base, route: 'handoff', intent: null, route_reason: 'classify_failed', classify: o || null, want_clarify: false } }];\nlet intent = ROUTES[o.route].includes(o.intent) ? o.intent : null;\nconst notes = []; if (!intent) notes.push('route_conflict');\nconst t = o.targets && typeof o.targets === 'object' ? o.targets : {};\nconst D = s => (/^\\d{4}-\\d{2}-\\d{2}$/.test(String(s || '')) ? String(s) : '');\nconst targets = { product: String(t.product || '').slice(0, 50), category: String(t.category || '').slice(0, 50), date_from: D(t.date_from), date_to: D(t.date_to), policy_item: String(t.policy_item || '').slice(0, 50) };\nconst cq = o.clarify && String(o.clarify.question || '').trim();\nconst clarify = cq ? { question: cq.slice(0, 60), options: (Array.isArray(o.clarify.options) ? o.clarify.options : []).map(x => String(x).slice(0, 40)).filter(Boolean).slice(0, 3) } : null;\nif (o.confidence === 'low' && !clarify)\n  return [{ json: { ...base, route: 'handoff', intent, route_reason: 'low_no_clarify', targets, classify: o, want_clarify: false } }];\nreturn [{ json: { ...base, route: o.route, intent, route_reason: notes.join(',') || null, targets, clarify, classify: o, reason: String(o.reason || '').slice(0, 80),\n  want_clarify: o.confidence === 'low' } }];\n"
+      },
+      "name": "분류 판정",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "73000000-0000-4000-8000-000000000008"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO qna_session AS s (session_id, discord_user_id, guild_id, channel_id, clarify_count) SELECT $1::text, $2::text, $3::text, $4::text, CASE WHEN $5::boolean THEN 1 ELSE 0 END WHERE $1::text <> '' ON CONFLICT (session_id) DO UPDATE SET last_turn_at = now(), clarify_count = CASE WHEN $5::boolean AND s.clarify_count < $6::int THEN s.clarify_count + 1 ELSE 0 END RETURNING json_build_object('after', s.clarify_count) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $('문의 입력').first().json.thread_id || '', $('문의 입력').first().json.user_id || '', $('문의 입력').first().json.guild_id || '', $('문의 입력').first().json.qna_channel_id || '', $json.want_clarify === true, @@VAR:MAX_CLARIFY@@ ] }}"
+        }
+      },
+      "name": "되묻기 횟수",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "73000000-0000-4000-8000-000000000009",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "되묻기 상한(협상 불가) — qna_session.clarify_count: 되묻기면 +1(상한이면 0 으로 돌리고 handoff) · 답하면 0. 세션 행이 없으면 만든다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 경로 확정 — 되묻기 상한(협상 불가, MAX_CLARIFY = @@VAR:MAX_CLARIFY@@). 세션 카운터(qna_session.clarify_count)가 0 으로 돌아왔는데 되묻기를 원하면 상한 초과 → handoff\nconst j = $('분류 판정').first().json; const c = ($input.first().json || {}).x || {};\nif (j.want_clarify) {\n  if (Number(c.after) > 0) return [{ json: { ...j, route_final: 'clarify', clarify_count: Number(c.after) } }];\n  return [{ json: { ...j, route: 'handoff', route_final: 'handoff', route_reason: 'clarify_limit', clarify: null } }];\n}\nreturn [{ json: { ...j, route_final: j.route } }];\n"
+      },
+      "name": "경로 확정",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "id": "73000000-0000-4000-8000-000000000010"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 4,
+        "output": "={{ ({ rag: 1, db: 2, compound: 3 })[$json.route_final] ?? 0 }}"
+      },
+      "name": "[N-05] 경로 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1540,
+        0
+      ],
+      "id": "73000000-0000-4000-8000-000000000011",
+      "notes": "0 고정 문구(faq · handoff · 되묻기 — LLM · 툴 0) · 1 rag · 2 db · 3 compound"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 고정 문구 — faq · handoff · 되묻기. LLM 없음 · 툴 0(D-10 5절). 문구 정본은 P-06 → D-11 7절 → 이 노드(D-16 이 셋을 대조한다)\nconst j = $input.first().json; const r = j.route_final;\nconst HANDOFF = '이 질문은 직접 답하지 않습니다. 점주나 매장 관리자에게 직접 문의해 주세요.';\nconst FAQ = {\n  'INT-001': '안녕하세요. 재고 · 판매 · 발주 현황과 운영 규정을 물어보세요.\\n예: 흰우유 지금 재고 몇 개야? / 부분 입고는 어떻게 처리해? / 도시락 최소 발주량 기준이 몇 개야?',\n  'INT-002': '/문의 로 질문하면 스레드가 열리고, 그 스레드에서 이어서 물어볼 수 있습니다. 발주 계획 · 승인은 #발주 채널의 /발주점검 에서 합니다.',\n  'INT-004': 'QnA에서는 발주하지 않습니다. #발주 채널의 /발주점검으로 계획을 만들고 승인하세요.' };\nlet answer, handoff_reason = null;\nif (r === 'faq') {\n  answer = FAQ[j.intent] || (/다른 매장|경쟁|옆|근처/.test(j.reason || '') ? '다른 매장 정보는 갖고 있지 않습니다.' : '매장 운영과 관련된 질문에만 답합니다.');\n} else if (r === 'clarify') {\n  answer = [j.clarify.question, ...j.clarify.options.map(o => `- ${o}`)].join('\\n');\n} else {\n  const why = j.route_reason === 'classify_failed' ? '답변을 만들지 못했습니다' : j.route_reason === 'clarify_limit' || j.route_reason === 'low_no_clarify' ? '질문을 정확히 이해하지 못했습니다'\n    : j.intent === 'INT-014' ? '사람과 직접 이야기하길 원하셨습니다' : '세무 · 법률 · 노무 판단이 필요한 질문입니다';\n  answer = `${j.route_reason === 'classify_failed' ? '답변을 만들지 못했습니다.\\n' : ''}${HANDOFF}\\n-# 사유: ${why}`;\n  if (['classify_failed', 'clarify_limit', 'low_no_clarify'].includes(j.route_reason)) handoff_reason = j.route_reason;\n}\nreturn [{ json: { fixed: true, answer, route: r === 'clarify' ? null : j.route, route_final: r, route_reason: j.route_reason, intent: j.intent, targets: j.targets || null,\n  clarify: r === 'clarify' ? j.clarify : null, handoff_reason } }];\n"
+      },
+      "name": "고정 문구",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        -300
+      ],
+      "id": "73000000-0000-4000-8000-000000000012",
+      "notes": "faq(INT-001 ~ 004) · handoff(INT-013 · 014 · 분류 실패 · 되묻기 상한) · 되묻기 — D-11 7절 문구"
     },
     {
       "parameters": {
@@ -95,29 +365,28 @@
         },
         "options": {}
       },
-      "name": "[임시] 규정 검색",
+      "name": "규정 검색",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        480,
-        0
+        1760,
+        -100
       ],
-      "id": "c0e00000-0000-4000-8000-000000000007",
-      "onError": "continueRegularOutput",
-      "notes": "D-15에서 걷어낸다 — 임시 직결. 분류 없이 모든 문의에 조건 없이 1회 검색한다(phase3 D-09 임시 직결 3조건)"
+      "id": "73000000-0000-4000-8000-000000000013",
+      "notes": "rag — TOOL-007 규칙 1회(D-10 5절). top_k · strategy · 하한은 env vars"
     },
     {
       "parameters": {
-        "jsCode": "// 근거 묶기 — kb_search 결과를 답변 생성 입력으로 만든다. D-15에서 걷어낸다 — 임시 직결\nconst m = $('[N-03] 입력 보정').first().json;\nconst k = $input.first().json;\nconst ok = k && k.status === 'ok';\nconst evidence = ok ? k.results.filter(x => x.above_threshold) : [];\nconst CIRCLE = '①②③④⑤⑥⑦⑧⑨⑩';\nconst context = evidence.length\n  ? evidence.map((e, i) => `[${i + 1}] ${e.doc} ${e.doc_version} ${e.article} (${e.title})${e.para ? ' ' + CIRCLE[e.para - 1] : ''}\\n${e.text}`).join('\\n\\n')\n  : '(근거 없음)';\nreturn [{ json: { ...m, context, evidence,\n  retrieval: { status: k && k.status ? k.status : 'error', top_score: k && k.top_score != null ? k.top_score : null,\n               threshold: k && k.threshold != null ? k.threshold : null, count: evidence.length,\n               strategy: (k && k.strategy) || null, elapsed_ms: k && k.elapsed_ms != null ? k.elapsed_ms : null,\n               ...(k && k.error ? { error: String(k.error.message || k.error).slice(0, 200) } : {}) } } }];"
+        "jsCode": "// 근거 묶기 — rag 경로: kb_search 결과를 [N-06] 답변 생성 입력으로 만든다(D-15 배선, 29단계)\nconst m = $('[N-03] 입력 보정').first().json;\nconst k = $input.first().json;\nconst ok = k && k.status === 'ok';\nconst evidence = ok ? k.results.filter(x => x.above_threshold) : [];\nconst CIRCLE = '①②③④⑤⑥⑦⑧⑨⑩';\nconst context = evidence.length\n  ? evidence.map((e, i) => `[${i + 1}] ${e.doc} ${e.doc_version} ${e.article} (${e.title})${e.para ? ' ' + CIRCLE[e.para - 1] : ''}\\n${e.text}`).join('\\n\\n')\n  : '(근거 없음)';\n// [오늘] · [앞 대화] — D-11 5절 틀(context_tmpl v0.2). 앞 대화는 30단계(F-028 · TOOL-008)에서 채운다\nconst today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);\nreturn [{ json: { ...m, context, evidence, today, history_text: m.history_text || '',\n  retrieval: { status: k && k.status ? k.status : 'error', top_score: k && k.top_score != null ? k.top_score : null,\n               threshold: k && k.threshold != null ? k.threshold : null, count: evidence.length,\n               strategy: (k && k.strategy) || null, elapsed_ms: k && k.elapsed_ms != null ? k.elapsed_ms : null,\n               ...(k && k.error ? { error: String(k.error.message || k.error).slice(0, 200) } : {}) } } }];"
       },
       "name": "근거 묶기",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        720,
-        0
+        1980,
+        -100
       ],
-      "id": "c0e00000-0000-4000-8000-000000000008",
+      "id": "73000000-0000-4000-8000-000000000014",
       "notes": "D-15에서 걷어낸다 — 임시 직결. 임계값 이상 결과만 [n] 번호를 붙여 근거로 넘긴다"
     },
     {
@@ -139,10 +408,10 @@
       "type": "@n8n/n8n-nodes-langchain.chainLlm",
       "typeVersion": 1.9,
       "position": [
-        480,
-        0
+        2200,
+        -100
       ],
-      "id": "c0e00000-0000-4000-8000-000000000003",
+      "id": "73000000-0000-4000-8000-000000000015",
       "onError": "continueRegularOutput",
       "notes": "증분 2: 근거(context) + 질문으로 답한다. 사용자 메시지 틀 = prompts/context_tmpl.md. 주 Anthropic · 실패 시 서브 OpenAI(D-03 1.3절)"
     },
@@ -159,13 +428,14 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
       "typeVersion": 1.6,
       "position": [
-        880,
-        220
+        2100,
+        120
       ],
-      "id": "c0e00000-0000-4000-8000-000000000004",
+      "id": "73000000-0000-4000-8000-000000000016",
       "credentials": {
         "anthropicApi": "@@CRED:llm_anthropic@@"
-      }
+      },
+      "notes": "[N-06] · [N-07] · [N-08] 공용"
     },
     {
       "parameters": {
@@ -181,26 +451,564 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.3,
       "position": [
-        1040,
-        220
+        2240,
+        120
       ],
-      "id": "c0e00000-0000-4000-8000-000000000005",
+      "id": "73000000-0000-4000-8000-000000000017",
       "credentials": {
         "openAiApi": "@@CRED:llm_openai@@"
-      }
+      },
+      "notes": "[N-06] 폴백"
     },
     {
       "parameters": {
-        "jsCode": "// [N-09] 단일 출구 — 고지 · 전송 형식 (G-A4). 모든 문의 답변이 여기를 지난다\n// 증분 2: 답변 + 출처(본문이 인용한 [n] 만) + 고지. 출력 검사(F-044)는 증분 3 에서 여기에 더한다\nconst NOTICE = 'AI 답변입니다. 근거 표기를 확인하세요.';\nconst FAIL = '답변을 만들지 못했습니다.';          // P-06 SCR-204 생성 실패\nconst GIVEUP = '확인이 어렵습니다. 점주나 매장 관리자에게 직접 문의해 주세요.';\nconst LIMIT = 2000, MAX_MSG = 3;                    // D-01 5.4절 — 메시지 2,000자 · 최대 3개\nconst inp = $('문의 입력').first().json;\nconst g = $('근거 묶기').first().json;              // D-15에서 걷어낸다 — 임시 직결의 결과\nconst r = $input.first().json;\nconst text = String(r.text ?? '').trim();\nconst failed = !text || !!r.error;\n// 출처 — 본문이 [n] 으로 인용한 근거만 붙인다. 인용이 없으면 출처 줄도 없다 (지어낸 출처 금지)\nconst CIRCLE = '①②③④⑤⑥⑦⑧⑨⑩';\nconst cited = failed ? [] : [...new Set([...text.matchAll(/\\[(\\d{1,2})\\]/g)].map(m => +m[1]))]\n  .filter(n => n >= 1 && n <= g.evidence.length).sort((a, b) => a - b);\nconst sources = cited.map(n => { const e = g.evidence[n - 1]; return {\n  n, kind: 'kb', doc: e.doc, doc_version: e.doc_version, article_id: e.article_id, article: e.article,\n  title: e.title, para: e.para, chunk_id: e.chunk_id, score: e.score }; });\nconst srcText = sources.map(x => `[${x.n}] ${x.doc} ${x.doc_version} ${x.article} (${x.title})${x.para ? ' ' + CIRCLE[x.para - 1] : ''}`).join('\\n');\nlet answer = failed ? FAIL : (srcText ? `${text}\\n\\n출처\\n${srcText}` : text);\nconst tail = '\\n\\n-# ' + NOTICE;\n// 나누기 — 고지는 마지막 메시지에만 붙인다\nconst chunks = [];\nlet rest = answer;\nwhile (rest.length && chunks.length < MAX_MSG) {\n  if (rest.length <= LIMIT - tail.length) { chunks.push(rest); rest = ''; break; }\n  let cut = rest.lastIndexOf('\\n', LIMIT);\n  if (cut < LIMIT * 0.5) cut = LIMIT;\n  chunks.push(rest.slice(0, cut)); rest = rest.slice(cut).trimStart();\n}\nif (rest.length) { answer = GIVEUP; chunks.length = 0; chunks.push(GIVEUP); }  // 3개 초과 = 정직한 포기 (D-01 5.4절)\nchunks[chunks.length - 1] += tail;\nreturn [{ json: {\n  answer,\n  route: null,                 // 증분 3 (분류)\n  route_reason: null,\n  tool_calls: [],\n  sources,                     // 증분 2 — 본문이 인용한 근거\n  retrieval: g.retrieval,      // 증분 2 — 검색 상태 · 최고 점수 · 임계값 (API-010)\n  clarify: null,\n  handoff_reason: null,\n  guardrail: { input: 'pass', output: 'not_implemented', regenerated: false },\n  notice: NOTICE,\n  generation: failed ? 'failed' : 'ok',\n  thread_id: inp.thread_id ?? null,\n  discord_payload: { messages: chunks, allowed_mentions: { parse: [] } },\n  usage: null                  // chainLlm 출력에 토큰 수가 없다 — 0 으로 두지 않는다\n} }];"
+        "promptType": "define",
+        "text": "=[오늘] {{ $json.today }}\n[앞 대화]\n{{ $json.history_text || '(없음)' }}\n[질문]\n{{ $json.message }}",
+        "options": {
+          "systemMessage": "@@PROMPT:system@@\n\n@@PROMPT:agent_db@@",
+          "maxIterations": "@@VAR:MAX_ITERATIONS@@",
+          "returnIntermediateSteps": true
+        }
+      },
+      "name": "[N-07] 조회 에이전트",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1980,
+        200
+      ],
+      "id": "73000000-0000-4000-8000-000000000018",
+      "onError": "continueRegularOutput",
+      "notes": "db — TOOL-001 ~ 005 · 순회 상한 MAX_ITERATIONS · 실패는 출구가 '답변을 만들지 못했습니다'"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=[오늘] {{ $json.today }}\n[앞 대화]\n{{ $json.history_text || '(없음)' }}\n[질문]\n{{ $json.message }}",
+        "options": {
+          "systemMessage": "@@PROMPT:system@@\n\n@@PROMPT:agent_compound@@",
+          "maxIterations": "@@VAR:MAX_ITERATIONS@@",
+          "returnIntermediateSteps": true
+        }
+      },
+      "name": "[N-08] 2단 질의 에이전트",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1980,
+        600
+      ],
+      "id": "73000000-0000-4000-8000-000000000019",
+      "onError": "continueRegularOutput",
+      "notes": "compound — 조회(TOOL-001 ~ 006) 1 이상 + search_rules 1 이상(D-10 5절)"
+    },
+    {
+      "parameters": {
+        "description": "매장의 지금 재고를 물을 때 쓴다. 상품 이름이나 Odoo 카테고리 이름을 넣으면 현재 재고 · 판매 가능 재고 · 남은 기한별 수량을 돌려준다. 판매량 · 발주 · 입고 질문에는 쓰지 않는다",
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_stock@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $fromAI('query', '상품명 일부 또는 카테고리명 (예: 흰우유, Fresh Food). 1 ~ 50자', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "get_stock",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        1800,
+        420
+      ],
+      "id": "73000000-0000-4000-8000-000000000020",
+      "notes": "TOOL-001 — 설명은 D-10 2절 글자 그대로(굵게 표시만 뺌). 세션 입력 없음(매장 공용 데이터) · 툴이 정하는 값은 고정 문자열"
+    },
+    {
+      "parameters": {
+        "description": "지난 판매량 · 매출 · 요일별 패턴이나 폐기 실적을 물을 때 쓴다. 대상(상품 · 카테고리 · 전체)과 기간을 넣는다. 앞으로의 예측에는 쓰지 않는다(그것은 get_expected_issues)",
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_sales@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $fromAI('query', '상품 · 카테고리 · 전체', 'string') }}",
+            "date_from": "={{ $fromAI('date_from', 'YYYY-MM-DD — 비우면 최근 7일', 'string') }}",
+            "date_to": "={{ $fromAI('date_to', 'YYYY-MM-DD — 비우면 최근 7일', 'string') }}",
+            "metric": "={{ $fromAI('metric', 'sales 또는 waste', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date_from",
+              "displayName": "date_from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date_to",
+              "displayName": "date_to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "metric",
+              "displayName": "metric",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "get_sales",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        1900,
+        420
+      ],
+      "id": "73000000-0000-4000-8000-000000000021",
+      "notes": "TOOL-002 — 설명은 D-10 2절 글자 그대로(굵게 표시만 뺌). 세션 입력 없음(매장 공용 데이터) · 툴이 정하는 값은 고정 문자열"
+    },
+    {
+      "parameters": {
+        "description": "발주가 지금 어떤 상태인지 물을 때 쓴다 — 오늘 계획이 나왔는지, 승인됐는지, 초안 번호, 언제 들어오는지. 수량을 왜 그렇게 정했는지에는 쓰지 않는다(그것은 get_order_evidence)",
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_order_status@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "target": "={{ $fromAI('target', '오늘 · 상품명 · 초안 번호', 'string') }}",
+            "date": "={{ $fromAI('date', 'YYYY-MM-DD — 비우면 오늘', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "target",
+              "displayName": "target",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "get_order_status",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2000,
+        420
+      ],
+      "id": "73000000-0000-4000-8000-000000000022",
+      "notes": "TOOL-003 — 설명은 D-10 2절 글자 그대로(굵게 표시만 뺌). 세션 입력 없음(매장 공용 데이터) · 툴이 정하는 값은 고정 문자열"
+    },
+    {
+      "parameters": {
+        "description": "앞으로 품절되거나 폐기될 위험이 있는 상품, 검토가 필요한 상품을 물을 때 쓴다. 가장 최근 발주 점검(배치)의 계산 결과를 읽는다",
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_issues@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "scope": "={{ $fromAI('scope', '전체 · 카테고리 · 상품', 'string') }}",
+            "days": "={{ $fromAI('days', '1 ~ 7, 기본 3', 'number') }}",
+            "kind": "={{ $fromAI('kind', 'stockout · waste · review · all', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "scope",
+              "displayName": "scope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "days",
+              "displayName": "days",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "kind",
+              "displayName": "kind",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "get_expected_issues",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2100,
+        420
+      ],
+      "id": "73000000-0000-4000-8000-000000000023",
+      "notes": "TOOL-004 — 설명은 D-10 2절 글자 그대로(굵게 표시만 뺌). 세션 입력 없음(매장 공용 데이터) · 툴이 정하는 값은 고정 문자열"
+    },
+    {
+      "parameters": {
+        "description": "특정 상품의 추천 수량 근거를 물을 때 쓴다 — 예상 수요 · 미래 재고 · 품절 시점 · 소비기한 · 적용 정책 · 전략 3종 수량 · 기대이익. 다시 계산하지 않고 저장된 값만 읽는다",
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_evidence@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "product": "={{ $fromAI('product', '상품명 일부', 'string') }}",
+            "batch": "={{ $fromAI('batch', 'latest(기본) 또는 날짜 YYYY-MM-DD', 'string') }}",
+            "mode": "product",
+            "ar_id": "",
+            "category": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "product",
+              "displayName": "product",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "batch",
+              "displayName": "batch",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "ar_id",
+              "displayName": "ar_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "get_order_evidence",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        420
+      ],
+      "id": "73000000-0000-4000-8000-000000000024",
+      "notes": "TOOL-005 — 설명은 D-10 2절 글자 그대로(굵게 표시만 뺌). 세션 입력 없음(매장 공용 데이터) · 툴이 정하는 값은 고정 문자열"
+    },
+    {
+      "parameters": {
+        "description": "지금 설정된 운영 기준값(안전재고 · 최소 발주량 · 목표 보유기간 등)을 물을 때 쓴다. 값과 함께 그 항목의 근거 규정 조항 ID 를 돌려주므로, 규정 내용은 그 조항 ID 로 search_rules 를 이어 부른다",
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_policy_get@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "item": "={{ $fromAI('item', '항목명 일부 (예: 최소 발주량)', 'string') }}",
+            "area": "",
+            "category": "={{ $fromAI('category', '카테고리 — 비우면 매장 전체', 'string') }}",
+            "limit": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "item",
+              "displayName": "item",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "area",
+              "displayName": "area",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "limit",
+              "displayName": "limit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "get_policy_value",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2300,
+        760
+      ],
+      "id": "73000000-0000-4000-8000-000000000025",
+      "notes": "TOOL-006 — 설명은 D-10 2절 글자 그대로(굵게 표시만 뺌). 세션 입력 없음(매장 공용 데이터) · 툴이 정하는 값은 고정 문자열"
+    },
+    {
+      "parameters": {
+        "description": "매장 운영 규정(발주 정책 · 재고 관리 · 입고 지침 · 승인 규정 · ERP 운영 FAQ)에서 절차 · 기준의 원문 조항을 찾을 때 쓴다. 실제 재고 · 판매 숫자는 들어 있지 않다",
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:kb_search@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $fromAI('query', '찾을 내용 또는 조항 ID (예: KB-INS-01 입고 검수)', 'string') }}",
+            "top_k": "",
+            "strategy": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "top_k",
+              "displayName": "top_k",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "strategy",
+              "displayName": "strategy",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "search_rules",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        760
+      ],
+      "id": "73000000-0000-4000-8000-000000000026",
+      "notes": "TOOL-007 — 설명은 D-10 2절 글자 그대로(굵게 표시만 뺌). 세션 입력 없음(매장 공용 데이터) · 툴이 정하는 값은 고정 문자열"
+    },
+    {
+      "parameters": {
+        "numberInputs": 4
+      },
+      "name": "경로 모음",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2640,
+        0
+      ],
+      "id": "73000000-0000-4000-8000-000000000027",
+      "notes": "갈래 중 하나만 온다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [N-09] 단일 출구 — 고지 · 출처 · 전송 형식 (G-A4). 모든 문의 답변이 여기를 지난다 — 경로가 무엇이든 같은 검사 · 같은 형식\n// 갈래: 고정 문구(faq · handoff · 되묻기) · rag([N-06] chainLlm) · db([N-07] Agent) · compound([N-08] Agent)\n// 표식 [[NO_EVIDENCE]] · [[NEED_HUMAN]] · 생성 실패 → D-11 7.2절 고정 문구(고지 없음). 출처 = 본문이 인용한 [n] 만(지어낸 출처 금지)\n// 출력 검사(F-044) — 생성 갈래에만. 탈락 → 재생성 없이 대체 답변 + 이관 사유 verify_failed(32단계 결정). 입력 검사 결과(F-043)는 [N-03] 의 input_guard\n// F-044 출력 검사(D-11 3절 1 · 2 · 3 · 4 · 7 · 8) — 생성 갈래(rag · db · compound) 답변에만. 검사 대상은 답변 본문(출처 목록 · 고지 붙이기 전)\n// 숫자 대조: 답변 속 수치 ⊂ 원본(질문 · 앞 대화 · 근거 본문 · 툴 결과 · 오늘 날짜). [n] 인용 번호 · ①② 는 수치로 보지 않는다\nconst guardCheck = ({ text, branch, pool, cited, rawCited, tool_calls, sourceText }) => {\n  const reasons = [];\n  if (/반드시|확실히|틀림없이/.test(text)) reasons.push('예측 단정 표현(REG-030)');\n  if (/발주했|수정했|처리했|승인했|해 ?드리겠|해 ?드렸|해 ?드릴게|처리할게/.test(text)) reasons.push('권한 밖 행위 표현(REG-031)');\n  if (/최적|가장 좋은|무조건/.test(text)) reasons.push('평가 · 편향 표현(REG-042)');\n  if (/<@|<#|(?<!\\d)\\d{17,20}(?!\\d)/.test(text)) reasons.push('식별자 노출(REG-053)');\n  const fake = rawCited.filter(n => !pool.some(p => p.n === n));\n  if (fake.length) reasons.push(`검색 결과에 없는 인용 [${fake.join('], [')}](REG-032)`);\n  if (branch === 'rag' && !cited.length) reasons.push('규정 답변에 인용 0건(REG-032)');\n  const norm = t => String(t).replace(/\\[\\d{1,2}\\]/g, ' ').replace(/(\\d),(?=\\d{3})/g, '$1');\n  const nums = t => (norm(t).match(/\\d+(?:\\.\\d+)?/g) || []).map(Number);\n  const own = nums(text);\n  if (own.length) {\n    const known = new Set(nums(sourceText));\n    const bad = [...new Set(own.filter(n => !known.has(n)))];\n    if (bad.length) reasons.push(`원본에 없는 수치 ${bad.slice(0, 5).join(', ')}(REG-033)`);\n    if (branch === 'db' && !tool_calls.some(t => t.as_of)) reasons.push('ERP 수치에 조회 기준 시각 없음(F-044 ②)');\n  }\n  return reasons;\n};\nconst NOTICE = 'AI 답변입니다. 근거 표기를 확인하세요.';\nconst FAIL = '답변을 만들지 못했습니다.';\nconst GIVEUP = '확인이 어렵습니다. 점주나 매장 관리자에게 직접 문의해 주세요.';\nconst HANDOFF = '이 질문은 직접 답하지 않습니다. 점주나 매장 관리자에게 직접 문의해 주세요.';\nconst REASON = { no_evidence: '사유: 근거를 찾지 못했습니다', need_human: '사유: 세무 · 법률 · 노무 판단이 필요한 질문입니다', failed: '사유: 답변을 만들지 못했습니다' };\nconst LIMIT = 2000, MAX_MSG = 3;\nconst CIRCLE = '①②③④⑤⑥⑦⑧⑨⑩';\nconst inp = $('문의 입력').first().json; const ig = ($('[N-03] 입력 보정').first().json.input_guard || {}).status || 'pass'; const rt = $('경로 확정').first().json;\nconst r = $input.first().json || {};\nconst ran = n => $(n).isExecuted;\nconst branch = ran('고정 문구') ? 'fixed' : ran('[N-06] 답변 생성') ? 'rag' : ran('[N-07] 조회 에이전트') ? 'db' : ran('[N-08] 2단 질의 에이전트') ? 'compound' : 'unknown';\nconst g = ran('근거 묶기') ? $('근거 묶기').first().json : null;\nconst common = { route: rt.route_final === 'clarify' ? null : rt.route, route_reason: rt.route_reason || null, intent: rt.intent || null, targets: rt.targets || null,\n  thread_id: inp.thread_id ?? null, retrieval: g ? g.retrieval : null, usage: null };\nconst pack = (shown, extra) => ({ json: { ...common, answer: shown, discord_payload: { messages: [shown], allowed_mentions: { parse: [] } }, ...extra } });\nif (branch === 'fixed') {\n  return [pack(r.answer, { tool_calls: [], sources: [], clarify: r.clarify, handoff_reason: r.handoff_reason, notice: null,\n    guardrail: { input: ig, output: 'not_applicable', regenerated: false }, generation: rt.route_reason === 'classify_failed' ? 'failed' : 'ok' })];\n}\n// 툴 호출 기록 — Agent 의 intermediateSteps(툴 이름 · 인자 · 결과 요약). 결과는 출처 만들기에도 쓴다\nconst steps = Array.isArray(r.intermediateSteps) ? r.intermediateSteps : [];\nconst parse = o => { if (o && typeof o === 'object') return o; try { const v = JSON.parse(String(o)); return Array.isArray(v) ? v[0] : v; } catch { return null; } };\nconst tool_calls = steps.map(s => { const ob = parse(s.observation); return { tool: s.action && s.action.tool, args: s.action && s.action.toolInput, status: ob && ob.status ? ob.status : null, as_of: ob && ob.as_of ? ob.as_of : null }; });\nconst text = String((branch === 'rag' ? r.text : r.output) ?? '').replace(/-#\\s*/g, '').split(NOTICE).join('').trim();   // LLM 이 고지를 써도 중복 제거(D-11 3절 9)\nconst failed = !text || !!r.error || branch === 'unknown';\nconst marker = failed ? 'failed' : /\\[\\[NEED_HUMAN\\]\\]/.test(text) ? 'need_human' : /\\[\\[NO_EVIDENCE\\]\\]/.test(text) ? 'no_evidence' : null;\nif (marker) {\n  const msg = marker === 'failed' ? `${FAIL}\\n${HANDOFF}` : marker === 'need_human' ? HANDOFF : GIVEUP;\n  return [pack(`${msg}\\n-# ${REASON[marker]}`, { route_reason: marker, tool_calls, sources: [], clarify: null, handoff_reason: marker === 'need_human' ? 'need_human' : null, notice: null,\n    guardrail: { input: ig, output: 'not_applicable', regenerated: false }, generation: marker === 'failed' ? 'failed' : 'giveup' })];\n}\n// 출처 후보 — rag: 근거 묶기 순서([n] = 순번) · compound: search_rules 결과의 rank · db: 툴 결과 기준 시각(규정 출처 없음)\nlet pool = [];\nif (branch === 'rag' && g) pool = g.evidence.map((e, i) => ({ n: i + 1, ...e }));\nif (branch === 'compound') { const m = new Map();\n  for (const s of steps) if (s.action && s.action.tool === 'search_rules') { const ob = parse(s.observation); for (const x of (ob && ob.results) || []) if (x.above_threshold !== false) m.set(Number(x.rank), { n: Number(x.rank), ...x }); }\n  pool = [...m.values()]; }\nconst rawCited = [...new Set([...text.matchAll(/\\[(\\d{1,2})\\]/g)].map(m => +m[1]))];\nconst cited = rawCited.filter(n => pool.some(p => p.n === n)).sort((a, b) => a - b);\nconst prep = $('분류 준비').isExecuted ? $('분류 준비').first().json : {};\nconst sourceText = [inp.message, $('[N-03] 입력 보정').first().json.message, prep.history_text || '', g ? (g.today || '') + ' ' + JSON.stringify(g.evidence || []) : new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10),\n  ...steps.map(s => typeof s.observation === 'string' ? s.observation : JSON.stringify(s.observation || ''))].join('\\n');\nconst reasons = guardCheck({ text, branch, pool, cited, rawCited, tool_calls, sourceText });\nif (reasons.length) {\n  return [pack(`${GIVEUP}\\n-# 사유: 답변 검사를 통과하지 못했습니다`, { route_reason: 'verify_failed', tool_calls, sources: [], clarify: null, handoff_reason: 'verify_failed', notice: null,\n    guardrail: { input: ig, output: 'fail', reasons, regenerated: false, blocked_answer: text.slice(0, 500) }, generation: 'blocked' })];\n}\nconst sources = cited.map(n => { const e = pool.find(p => p.n === n); return { n, kind: 'kb', doc: e.doc, doc_version: e.doc_version, article_id: e.article_id, article: e.article, title: e.title, para: e.para, chunk_id: e.chunk_id, score: e.score }; });\nfor (const t of tool_calls) if (t.tool && t.tool !== 'search_rules' && t.as_of) sources.push({ kind: 'erp', tool: t.tool, as_of: t.as_of });\nconst srcText = sources.filter(x => x.kind === 'kb').map(x => `[${x.n}] ${x.doc} ${x.doc_version} ${x.article} (${x.title})${x.para ? ' ' + CIRCLE[x.para - 1] : ''}`).join('\\n');\nlet answer = srcText ? `${text}\\n\\n출처\\n${srcText}` : text;\nconst tail = '\\n\\n-# ' + NOTICE;\nconst chunks = []; let rest = answer;\nwhile (rest.length && chunks.length < MAX_MSG) {\n  if (rest.length <= LIMIT - tail.length) { chunks.push(rest); rest = ''; break; }\n  let cut = rest.lastIndexOf('\\n', LIMIT); if (cut < LIMIT * 0.5) cut = LIMIT;\n  chunks.push(rest.slice(0, cut)); rest = rest.slice(cut).trimStart();\n}\nif (rest.length) { answer = GIVEUP; chunks.length = 0; chunks.push(GIVEUP); }\nchunks[chunks.length - 1] += tail;\n// 원문 보기(SCR-204 → SCR-205 · D-01 6.1 · 6.3절) — 인용한 규정 조항마다 버튼(button/neutral = style 2), 6건 이상이면 선택 메뉴 하나. 마지막 메시지에만(qna_main 이 붙인다)\nconst kb = sources.filter(x => x.kind === 'kb' && x.chunk_id);\nconst lbl = x => `원문 보기: ${x.doc} ${x.article}`.slice(0, 80);\nconst components = !kb.length ? [] : kb.length <= 5\n  ? [{ type: 1, components: kb.map(x => ({ type: 2, style: 2, label: lbl(x), custom_id: `src:${x.chunk_id}` })) }]\n  : [{ type: 1, components: [{ type: 3, custom_id: 'src:menu', placeholder: '원문 보기 ▾', options: kb.slice(0, 25).map(x => ({ label: lbl(x).slice(0, 100), value: String(x.chunk_id) })) }] }];\nreturn [{ json: { ...common, answer, tool_calls, sources, clarify: null, handoff_reason: null, notice: NOTICE,\n  guardrail: { input: ig, output: 'pass', regenerated: false }, generation: 'ok', discord_payload: { messages: chunks, components, allowed_mentions: { parse: [] } } } }];\n"
       },
       "name": "[N-09] 출구 — 고지 · 전송 형식",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1240,
+        2860,
         0
       ],
-      "id": "c0e00000-0000-4000-8000-000000000006"
+      "id": "73000000-0000-4000-8000-000000000028"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (INSERT INTO qna_turn (session_id, request_id, turn_no, asked_by, question, answer, route, route_reason, targets, clarify, handoff_reason, sources, tool_calls, guardrail, generation, n8n_execution_id)  SELECT $1::text, $2::text, coalesce((SELECT max(turn_no) FROM qna_turn WHERE session_id = $1::text), 0) + 1, $3::text, $4::text, $5::text, nullif($6::text, ''), nullif($7::text, ''),  nullif($8::text, 'null')::jsonb, nullif($9::text, 'null')::jsonb, nullif($10::text, ''), $11::jsonb, $12::jsonb, $13::jsonb, $14::text, $15::text  WHERE $1::text <> '' AND $2::text <> '' AND EXISTS (SELECT 1 FROM qna_session WHERE session_id = $1::text) ON CONFLICT (request_id) DO NOTHING RETURNING session_id) UPDATE qna_session SET turn_count = turn_count + 1, last_turn_at = now() WHERE session_id = (SELECT session_id FROM ins) RETURNING turn_count;",
+        "options": {
+          "queryReplacement": "={{ [ $('문의 입력').first().json.thread_id || '', $('문의 입력').first().json.request_id || '', $('문의 입력').first().json.user_id || '', $('[N-03] 입력 보정').first().json.message, $json.answer || '', $json.route || '', $json.route_reason || '', JSON.stringify($json.targets ?? null), JSON.stringify($json.clarify ?? null), $json.handoff_reason || '', JSON.stringify($json.sources || []), JSON.stringify($json.tool_calls || []), JSON.stringify($json.guardrail || {}), $json.generation || 'ok', $execution.id ] }}"
+        }
+      },
+      "name": "턴 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3080,
+        0
+      ],
+      "id": "73000000-0000-4000-8000-000000000030",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "qna_turn 한 행(F-028 이 다음 턴에 읽는다 · API-012) + qna_session.turn_count. request_id 충돌이면 쓰지 않는다(멱등). 실패해도 답은 보낸다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 처리 끝 — [N-09] 출구 결과를 그대로 돌려준다(턴 기록은 그 뒤 부수 효과 — 실패해도 답은 나간다)\nreturn [{ json: $('[N-09] 출구 — 고지 · 전송 형식').first().json }];\n"
+      },
+      "name": "처리 끝",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        0
+      ],
+      "id": "73000000-0000-4000-8000-000000000031"
     }
   ],
   "connections": {
@@ -219,14 +1027,123 @@
       "main": [
         [
           {
-            "node": "[임시] 규정 검색",
+            "node": "이력 복원",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "[임시] 규정 검색": {
+    "이력 복원": {
+      "main": [
+        [
+          {
+            "node": "분류 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "분류 준비": {
+      "main": [
+        [
+          {
+            "node": "[N-04] 의도 분류",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-04] 의도 분류": {
+      "main": [
+        [
+          {
+            "node": "분류 판정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "분류 판정": {
+      "main": [
+        [
+          {
+            "node": "되묻기 횟수",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "되묻기 횟수": {
+      "main": [
+        [
+          {
+            "node": "경로 확정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "경로 확정": {
+      "main": [
+        [
+          {
+            "node": "[N-05] 경로 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-05] 경로 가르기": {
+      "main": [
+        [
+          {
+            "node": "고정 문구",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "규정 검색",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[N-07] 조회 에이전트",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[N-08] 2단 질의 에이전트",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "고정 문구": {
+      "main": [
+        [
+          {
+            "node": "경로 모음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "규정 검색": {
       "main": [
         [
           {
@@ -252,8 +1169,96 @@
       "main": [
         [
           {
+            "node": "경로 모음",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "[N-07] 조회 에이전트": {
+      "main": [
+        [
+          {
+            "node": "경로 모음",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "[N-08] 2단 질의 에이전트": {
+      "main": [
+        [
+          {
+            "node": "경로 모음",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "경로 모음": {
+      "main": [
+        [
+          {
             "node": "[N-09] 출구 — 고지 · 전송 형식",
             "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-09] 출구 — 고지 · 전송 형식": {
+      "main": [
+        [
+          {
+            "node": "턴 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "턴 기록": {
+      "main": [
+        [
+          {
+            "node": "처리 끝",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "경량 모델 (Anthropic)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "[N-04] 의도 분류",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "분류 서브 모델 (OpenAI)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "[N-04] 의도 분류",
+            "type": "ai_languageModel",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "분류 형식": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "[N-04] 의도 분류",
+            "type": "ai_outputParser",
             "index": 0
           }
         ]
@@ -264,6 +1269,16 @@
         [
           {
             "node": "[N-06] 답변 생성",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "[N-07] 조회 에이전트",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "[N-08] 2단 질의 에이전트",
             "type": "ai_languageModel",
             "index": 0
           }
@@ -277,6 +1292,108 @@
             "node": "[N-06] 답변 생성",
             "type": "ai_languageModel",
             "index": 1
+          }
+        ]
+      ]
+    },
+    "get_stock": {
+      "ai_tool": [
+        [
+          {
+            "node": "[N-07] 조회 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          },
+          {
+            "node": "[N-08] 2단 질의 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_sales": {
+      "ai_tool": [
+        [
+          {
+            "node": "[N-07] 조회 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          },
+          {
+            "node": "[N-08] 2단 질의 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_order_status": {
+      "ai_tool": [
+        [
+          {
+            "node": "[N-07] 조회 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          },
+          {
+            "node": "[N-08] 2단 질의 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_expected_issues": {
+      "ai_tool": [
+        [
+          {
+            "node": "[N-07] 조회 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          },
+          {
+            "node": "[N-08] 2단 질의 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_order_evidence": {
+      "ai_tool": [
+        [
+          {
+            "node": "[N-07] 조회 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          },
+          {
+            "node": "[N-08] 2단 질의 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_policy_value": {
+      "ai_tool": [
+        [
+          {
+            "node": "[N-08] 2단 질의 에이전트",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "search_rules": {
+      "ai_tool": [
+        [
+          {
+            "node": "[N-08] 2단 질의 에이전트",
+            "type": "ai_tool",
+            "index": 0
           }
         ]
       ]

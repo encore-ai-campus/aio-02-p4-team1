@@ -20,6 +20,17 @@
       "activate": true
     },
     {
+      "key": "error_alert",
+      "name": "오류 알림 (error_alert)",
+      "file": "workflows/src/error_alert.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
       "key": "qna_core",
       "name": "문의 처리 (qna_core)",
       "file": "workflows/src/qna_core.json",
@@ -159,6 +170,17 @@
       "activate": false
     },
     {
+      "key": "tool_evidence",
+      "name": "툴 · 상품 근거 조회 (tool_evidence)",
+      "file": "workflows/src/tool_evidence.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
       "key": "smoke_odoo",
       "name": "Odoo 연결 확인 (smoke_odoo)",
       "file": "workflows/src/smoke_odoo.json",
@@ -279,10 +301,43 @@
       "activate": true
     },
     {
+      "key": "order_autocomplete",
+      "name": "발주 · 상품 자동완성 (order_autocomplete)",
+      "file": "workflows/src/order_autocomplete.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
+    },
+    {
+      "key": "order_modal",
+      "name": "발주 · 수량 수정 입력창 (order_modal)",
+      "file": "workflows/src/order_modal.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
+    },
+    {
       "key": "order_schedule",
       "name": "정기 점검 (order_schedule)",
       "file": "workflows/src/order_schedule.json",
       "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "daily_report",
+      "name": "일일 보고 (daily_report)",
+      "file": "workflows/src/daily_report.json",
+      "role": "agent",
       "envs": [
         "dev",
         "prod"

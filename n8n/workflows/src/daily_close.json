@@ -85,61 +85,81 @@
     },
     {
       "parameters": {
-        "jsCode": "// 마감 메시지 — F-023 결과를 발주 채널에 한 줄 요약(태그 없음). 실패 · 일부 실패는 오류 알림 문구(F-047)를 붙인다\n// 같은 날 이미 끝났거나 다른 실행이 진행 중(skipped)이면 보내지 않는다. 일일 보고(F-037 · N-52 요약)는 다음 단계\nconst ORDER = '@@VAR:ORDER_CHANNEL_ID@@';\nconst r = $input.first().json || {};\nif (r.status === 'skipped') return [{ json: { skip: true, status: r.status } }];\nconst lines = [`**[일일 마감]** ${r.summary || r.close_date + ' ' + r.status}`];\nconst top = ((r.waste && r.waste.by_product) || []).slice(0, 10).map(x => `- ${x.name} ${x.qty}개`);\nif (top.length) lines.push(...top);\nif (r.alert) lines.push('', r.alert);\nif (r.status === 'invalid_args') lines.push(`입력 오류: ${(r.errors || []).join(' / ')}`);\nlet content = lines.join('\\n'); if (content.length > 1950) content = content.slice(0, 1940) + '\\n…';\nreturn [{ json: { skip: false, status: r.status, url: `https://discord.com/api/v10/channels/${ORDER}/messages`, body: { content, allowed_mentions: { parse: [] } } } }];\n"
-      },
-      "name": "마감 메시지",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        440,
-        0
-      ],
-      "id": "75100000-0000-4000-8000-000000000003"
-    },
-    {
-      "parameters": {
         "mode": "expression",
         "numberOutputs": 2,
-        "output": "={{ $json.skip ? 1 : 0 }}"
+        "output": "={{ $json.status === 'skipped' ? 1 : 0 }}"
       },
       "name": "마감 가르기",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
       "position": [
-        660,
+        440,
         0
       ],
       "id": "75100000-0000-4000-8000-000000000004",
-      "notes": "0 결과 게시(실패 · 일부 실패는 오류 알림 포함) · 1 이미 끝남 · 진행 중 → 끝"
+      "notes": "0 일일 보고(폐기 실패 · 일부 실패 알림 포함) · 1 같은 날 이미 끝남 · 진행 중 → 보내지 않는다"
     },
     {
       "parameters": {
-        "method": "={{ $json.method || 'POST' }}",
-        "url": "={{ $json.url }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:daily_report@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "close_date": "={{ $json.close_date }}",
+            "close_result": "={{ JSON.stringify($json) }}",
+            "post": "true"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "close_date",
+              "displayName": "close_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "close_result",
+              "displayName": "close_result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "post",
+              "displayName": "post",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
         "options": {}
       },
-      "name": "마감 게시",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "name": "[N-52] 일일 보고",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
       "position": [
-        880,
+        660,
         -100
       ],
       "id": "75100000-0000-4000-8000-000000000005",
-      "onError": "continueRegularOutput",
-      "alwaysOutputData": true,
-      "credentials": {
-        "httpHeaderAuth": "@@CRED:discord_bot@@"
-      },
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 2000,
-      "notes": "발주 채널 게시(태그 없음) — 2회 재시도"
+      "notes": "F-037 — 집계(규칙) → [N-52] 보고 요약 → 발주 채널 게시(SCR-112) · daily_close.report 기록"
     },
     {
       "parameters": {
@@ -149,7 +169,7 @@
       "type": "n8n-nodes-base.merge",
       "typeVersion": 3.2,
       "position": [
-        1100,
+        880,
         0
       ],
       "id": "75100000-0000-4000-8000-000000000006"
@@ -172,7 +192,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1320,
+        1100,
         0
       ],
       "id": "75100000-0000-4000-8000-000000000007",
@@ -195,17 +215,6 @@
       "main": [
         [
           {
-            "node": "마감 메시지",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "마감 메시지": {
-      "main": [
-        [
-          {
             "node": "마감 가르기",
             "type": "main",
             "index": 0
@@ -217,7 +226,7 @@
       "main": [
         [
           {
-            "node": "마감 게시",
+            "node": "[N-52] 일일 보고",
             "type": "main",
             "index": 0
           }
@@ -231,7 +240,7 @@
         ]
       ]
     },
-    "마감 게시": {
+    "[N-52] 일일 보고": {
       "main": [
         [
           {
@@ -256,6 +265,7 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "executionTimeout": 600
+    "executionTimeout": 900,
+    "errorWorkflow": "@@WF:error_alert@@"
   }
 }

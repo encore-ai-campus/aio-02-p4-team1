@@ -25,7 +25,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// [N-02] 봉투 확인 — LLM 없이 흐름을 가른다 (D-02 1절 · P-03 2.2절)\nconst QNA = '@@VAR:QNA_CHANNEL_ID@@';   // 비어 있으면(테스트 서버 연결 전) 채널을 가리지 않는다\nconst b = $input.first().json.body || {};\nconst bad = (m) => [{ json: { ok: false, http_status: 400, action: 'ignore',\n  response: { error: { code: 'BAD_ENVELOPE', message: m } } } }];\nif (b.v !== 1) return bad('v 가 1 이 아니다');\nfor (const k of ['request_id', 'kind', 'name', 'guild_id', 'channel_id', 'received_at'])\n  if (b[k] === undefined || b[k] === null || b[k] === '') return bad(`${k} 누락`);\nif (!b.user || !b.user.id) return bad('user.id 누락');\nlet action = 'ignore', question = '', thread_id = null;\nif (b.kind === 'command' && b.name === '문의') {\n  if (!b.interaction || !b.interaction.token) return bad('interaction 누락');\n  const inQna = !QNA || b.channel_id === QNA;\n  action = inQna ? 'command' : 'wrong_channel';\n  question = String((b.options || {})['질문'] || '').trim();\n} else if (b.kind === 'message' && b.name === 'thread_message' && b.parent_channel_id) {\n  if (!QNA || b.parent_channel_id === QNA) { action = 'thread'; thread_id = b.channel_id; question = String(b.text || '').trim(); }\n}\nif (action === 'thread' && !question) action = 'ignore';\nreturn [{ json: {\n  ok: true, http_status: 202, action,\n  response: { accepted: true, request_id: b.request_id, flow: 'qna' },\n  request_id: b.request_id, question, thread_id,\n  channel_id: b.channel_id, user_id: b.user.id, display_name: b.user.display_name || '',\n  app_id: b.interaction ? b.interaction.application_id : null,\n  itoken: b.interaction ? b.interaction.token : null,   // 15분 유효. 실행 기록 가림은 F-048 (증분 3)\n  received_at: b.received_at\n} }];"
+        "jsCode": "// [N-02] 봉투 확인 — LLM 없이 흐름을 가른다 (D-02 1절 · P-03 2.2절)\nconst QNA = '@@VAR:QNA_CHANNEL_ID@@';   // 비어 있으면(테스트 서버 연결 전) 채널을 가리지 않는다\nconst b = $input.first().json.body || {};\nconst bad = (m) => [{ json: { ok: false, http_status: 400, action: 'ignore',\n  response: { error: { code: 'BAD_ENVELOPE', message: m } } } }];\nif (b.v !== 1) return bad('v 가 1 이 아니다');\nfor (const k of ['request_id', 'kind', 'name', 'guild_id', 'channel_id', 'received_at'])\n  if (b[k] === undefined || b[k] === null || b[k] === '') return bad(`${k} 누락`);\nif (!b.user || !b.user.id) return bad('user.id 누락');\nlet action = 'ignore', question = '', thread_id = null;\nif (b.kind === 'command' && b.name === '문의') {\n  if (!b.interaction || !b.interaction.token) return bad('interaction 누락');\n  const inQna = !QNA || b.channel_id === QNA;\n  action = inQna ? 'command' : 'wrong_channel';\n  question = String((b.options || {})['질문'] || '').trim();\n} else if (b.kind === 'message' && b.name === 'thread_message' && b.parent_channel_id) {\n  if (!QNA || b.parent_channel_id === QNA) { action = 'thread'; thread_id = b.channel_id; question = String(b.text || '').trim(); }\n} else if (b.kind === 'component' && /^src:/.test(String(b.name))) {\n  // 원문 보기(SCR-205, API-002) — QnA 스레드의 답변 버튼 · 선택 메뉴만. chunk_id 는 uuid 형식만 받는다\n  if (!b.interaction || !b.interaction.token) return bad('interaction 누락');\n  const cid = b.name === 'src:menu' ? String((b.values || [])[0] || '') : String(b.name).slice(4);\n  const inQna = !QNA || b.parent_channel_id === QNA || b.channel_id === QNA;\n  if (/^[0-9a-f-]{36}$/i.test(cid) && inQna) { action = 'source'; question = cid; }\n}\nif (action === 'thread' && !question) action = 'ignore';\nreturn [{ json: {\n  ok: true, http_status: 202, action,\n  response: { accepted: true, request_id: b.request_id, flow: 'qna' },\n  request_id: b.request_id, question, thread_id,\n  channel_id: b.channel_id, guild_id: b.guild_id, qna_channel_id: b.parent_channel_id || b.channel_id, user_id: b.user.id, display_name: b.user.display_name || '',\n  app_id: b.interaction ? b.interaction.application_id : null,\n  itoken: b.interaction ? b.interaction.token : null,   // 15분 유효. 실행 기록 가림은 F-048 (증분 3)\n  received_at: b.received_at\n} }];"
       },
       "name": "[N-02] 봉투 확인",
       "type": "n8n-nodes-base.code",
@@ -56,8 +56,8 @@
     {
       "parameters": {
         "mode": "expression",
-        "numberOutputs": 4,
-        "output": "={{ ({ command: 0, thread: 1, wrong_channel: 2 })[$('[N-02] 봉투 확인').first().json.action] ?? 3 }}"
+        "numberOutputs": 5,
+        "output": "={{ ({ command: 0, thread: 1, wrong_channel: 2, source: 3 })[$('[N-02] 봉투 확인').first().json.action] ?? 4 }}"
       },
       "name": "흐름 가르기",
       "type": "n8n-nodes-base.switch",
@@ -215,7 +215,10 @@
             "message": "={{ $('[N-02] 봉투 확인').first().json.question }}",
             "user_id": "={{ $('[N-02] 봉투 확인').first().json.user_id }}",
             "thread_id": "={{ $('답변 준비 중').first().json.channel_id }}",
-            "channel": "qna"
+            "channel": "qna",
+            "guild_id": "={{ $('[N-02] 봉투 확인').first().json.guild_id }}",
+            "qna_channel_id": "={{ $('[N-02] 봉투 확인').first().json.qna_channel_id }}",
+            "request_id": "={{ $('[N-02] 봉투 확인').first().json.request_id }}"
           },
           "matchingColumns": [],
           "schema": [
@@ -258,6 +261,36 @@
               "canBeUsedToMatch": true,
               "type": "string",
               "removed": false
+            },
+            {
+              "id": "guild_id",
+              "displayName": "guild_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "qna_channel_id",
+              "displayName": "qna_channel_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "request_id",
+              "displayName": "request_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
             }
           ],
           "attemptToConvertTypes": false,
@@ -276,7 +309,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// 답변 전송 목록 — 첫 메시지는 \"답변 준비 중…\" 을 고치고, 나머지는 이어서 보낸다\nconst API = 'https://discord.com/api/v10';\nconst p = $input.first().json.discord_payload;\nconst wait = $('답변 준비 중').first().json;      // Discord 메시지 객체: id · channel_id(= 스레드)\nreturn p.messages.map((content, i) => ({ json: {\n  method: i === 0 ? 'PATCH' : 'POST',\n  url: i === 0 ? `${API}/channels/${wait.channel_id}/messages/${wait.id}` : `${API}/channels/${wait.channel_id}/messages`,\n  body: { content, allowed_mentions: p.allowed_mentions }\n} }));"
+        "jsCode": "// 답변 전송 목록 — 첫 메시지는 \"답변 준비 중…\" 을 고치고, 나머지는 이어서 보낸다. 원문 보기 버튼은 마지막 메시지에만(D-01)\nconst API = 'https://discord.com/api/v10';\nconst p = $input.first().json.discord_payload;\nconst wait = $('답변 준비 중').first().json;      // Discord 메시지 객체: id · channel_id(= 스레드)\nreturn p.messages.map((content, i) => ({ json: {\n  method: i === 0 ? 'PATCH' : 'POST',\n  url: i === 0 ? `${API}/channels/${wait.channel_id}/messages/${wait.id}` : `${API}/channels/${wait.channel_id}/messages`,\n  body: { content, allowed_mentions: p.allowed_mentions, ...(i === p.messages.length - 1 && (p.components || []).length ? { components: p.components } : {}) }\n} }));"
       },
       "name": "답변 전송 목록",
       "type": "n8n-nodes-base.code",
@@ -355,7 +388,9 @@
       "notes": "SCR-002 (요청자 전용)"
     },
     {
-      "parameters": {},
+      "parameters": {
+        "numberInputs": 3
+      },
       "name": "전송 모음",
       "type": "n8n-nodes-base.merge",
       "typeVersion": 3.2,
@@ -400,6 +435,66 @@
       ],
       "id": "a0e00000-0000-4000-8000-000000000017",
       "notes": "단일 출구 (G-A4). 처리 기록(qna_turn)은 D-07 테이블이 생기면 여기서 남긴다"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH c AS (SELECT metadata->>'article_id' AS aid FROM kb_chunk_article WHERE id = $1::uuid) SELECT json_build_object('doc_id', min(k.metadata->>'doc_id'), 'doc_title', min(k.metadata->>'doc_title'), 'version', min(k.metadata->>'version'), 'article_label', min(k.metadata->>'article_label'), 'article_title', min(k.metadata->>'article_title'), 'text', string_agg(k.text, chr(10) ORDER BY (k.metadata->>'chunk_no')::int)) AS x FROM kb_chunk_article k JOIN c ON k.metadata->>'article_id' = c.aid HAVING count(*) > 0;",
+        "options": {
+          "queryReplacement": "={{ [ $('[N-02] 봉투 확인').first().json.question ] }}"
+        }
+      },
+      "name": "원문 읽기",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        420
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000018",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "SCR-205 — 버튼의 chunk 가 속한 조항 전체(kb_chunk_article · 적재 전략 article)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 원문 메시지 — SCR-205 요청자 전용. 조항 전체(같은 조항의 조각을 순서대로 이어 붙임) + 문서 · 판. 조회 실패 → '원문을 불러오지 못했습니다.'(답변은 그대로)\nconst API = 'https://discord.com/api/v10';\nconst e = $('[N-02] 봉투 확인').first().json;\nconst r = ($input.first().json || {}).x;\nlet content;\nif (!r || !r.text) content = '원문을 불러오지 못했습니다.';\nelse {\n  const head = `**${r.doc_title || r.doc_id} ${r.article_label || ''}${r.article_title ? ` (${r.article_title})` : ''} — 원문**`;\n  const foot = `-# 문서: ${r.doc_title || r.doc_id} ${r.version || ''}`;\n  const room = 1990 - head.length - foot.length - 2;\n  content = `${head}\\n${r.text.length > room ? r.text.slice(0, room - 1) + '…' : r.text}\\n${foot}`;\n}\nreturn [{ json: { url: `${API}/webhooks/${e.app_id}/${e.itoken}`, body: { content, flags: 64, allowed_mentions: { parse: [] } } } }];\n"
+      },
+      "name": "원문 메시지",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        420
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000019"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "name": "원문 전송",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        420
+      ],
+      "id": "a0e00000-0000-4000-8000-000000000020",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "notes": "상호작용 후속(요청자 전용 flags 64) — 상호작용 토큰 URL 이라 봇 credential 이 필요 없다"
     }
   ],
   "connections": {
@@ -455,6 +550,13 @@
         [
           {
             "node": "처리 중 지우기",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "원문 읽기",
             "type": "main",
             "index": 0
           }
@@ -592,10 +694,44 @@
           }
         ]
       ]
+    },
+    "원문 읽기": {
+      "main": [
+        [
+          {
+            "node": "원문 메시지",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "원문 메시지": {
+      "main": [
+        [
+          {
+            "node": "원문 전송",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "원문 전송": {
+      "main": [
+        [
+          {
+            "node": "전송 모음",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
     }
   },
   "settings": {
     "executionOrder": "v1",
-    "executionTimeout": 180
+    "executionTimeout": 180,
+    "errorWorkflow": "@@WF:error_alert@@"
   }
 }

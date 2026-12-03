@@ -1,0 +1,145 @@
+{
+  "name": "발주 · 수량 수정 입력창 (order_modal)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pyeon/order/modal",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "[N-21] 입력창 진입",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "72500000-0000-4000-8000-000000000001",
+      "webhookId": "a2500000-0000-4000-8000-0000000000ad",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:bot_auth@@"
+      },
+      "notes": "API-005 — 수량 수정 입력창 정의(F-016 ⑦). Discord 는 입력창을 첫 응답으로만 연다 → 봇이 동기로 부른다(2초 예산). 쓰지 않는다 — 반영은 제출(API-003)이 한다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 입력 확인 — API-005 봉투(버튼 act:catqty:<AR>:<cat> 또는 선택 sel:catqty:<AR> + values[0]). 채널(F-046) · 권한(F-045)을 여기서 본다 — 열어 놓고 제출 때 거부하면 입력을 버리게 된다\nconst ORDER = '@@VAR:ORDER_CHANNEL_ID@@';\nconst b = $input.first().json.body || {};\nconst name = String(b.name || ''); const vals = Array.isArray(b.values) ? b.values.map(String) : [];\nconst m1 = /^act:catqty:(AR-[0-9A-Za-z-]+):(\\d+)$/.exec(name), m2 = /^sel:catqty:(AR-[0-9A-Za-z-]+)$/.exec(name);\nconst ar_id = m1 ? m1[1] : m2 ? m2[1] : ''; const category = m1 ? m1[2] : m2 && /^\\d+$/.test(vals[0] || '') ? vals[0] : '';\nconst inOrder = !ORDER || b.channel_id === ORDER || b.parent_channel_id === ORDER;\nlet deny = null;\nif (b.v !== 1 || !ar_id || !category) deny = '입력창을 열 수 없는 요청입니다.';\nelse if (!inOrder) deny = '이 기능은 #발주 채널에서 씁니다.';\nelse if (b.can_approve !== true) deny = '승인 권한이 없습니다. 발주 채널 권한이 있는 점주 · 지정 승인자만 승인 · 거절 · 수정할 수 있습니다.';\nreturn [{ json: { ar_id: deny ? '' : ar_id, category: deny ? '' : category, deny } }];\n"
+      },
+      "name": "입력 확인",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "72500000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH a AS (SELECT ar_id, batch_id, status, decision, lines FROM approval_request WHERE ar_id = $1::text AND $1::text <> '') SELECT json_build_object('ar', (SELECT row_to_json(a) FROM a), 'cat_name', (SELECT category_name FROM batch_item WHERE batch_id = (SELECT batch_id FROM a) AND coalesce(category_id, 0)::text = $2::text LIMIT 1), 'items', (SELECT coalesce(json_agg(json_build_object('id', product_id, 'name', product_name, 'verdict', verdict)   ORDER BY CASE verdict WHEN 'recommend' THEN 0 ELSE 1 END, product_name), '[]'::json) FROM batch_item   WHERE batch_id = (SELECT batch_id FROM a) AND coalesce(category_id, 0)::text = $2::text AND verdict IN ('recommend', 'review'))) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.ar_id, $json.category ] }}"
+        }
+      },
+      "name": "미리 채울 값",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        0
+      ],
+      "id": "72500000-0000-4000-8000-000000000003",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "승인 요청 상태 · 줄 · 그 카테고리의 추천 · 검토 필요 상품(판정 순). 사용자 식별자는 SELECT 하지 않는다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 입력창 만들기 — F-016 ⑦ (b) 그 카테고리의 추천 · 검토 필요 상품을 '상품명 = 현재 수량' 줄로 미리 채운다(현재 수량 = 지금 승인 요청의 값, 검토 필요로 줄이 없으면 빈칸)\n// 4,000자(입력창 한도)를 넘으면 앞에서부터 들어가는 만큼만 채우고 제목에 '앞 N종'(나머지는 줄을 직접 써 넣으면 반영 — ⑦ c). custom_id = qty:<AR>:<category>\nconst p = $('입력 확인').first().json; const x = ($input.first().json || {}).x || {};\nconst msg = t => [{ json: { response: { type: 'message', ephemeral: true, content: t } } }];\nif (p.deny) return msg(p.deny);\nconst ar = x.ar;\nif (!ar) return msg('이 계획을 찾지 못했습니다. /발주점검을 다시 실행하세요.');\nif (ar.status !== 'open' || ar.decision) return msg('새 계획으로 대체되었거나 이미 처리된 계획입니다. 최신 계획에서 고치세요.');\nconst q = new Map((ar.lines || []).map(l => [Number(l.product_id), Number(l.qty)]));\nconst rows = (x.items || []).map(i => (q.has(Number(i.id)) ? `${i.name} = ${q.get(Number(i.id))}` : `${i.name} = `));\nlet value = '', n = 0;\nfor (const r of rows) { const next = value ? value + '\\n' + r : r; if (next.length > 4000) break; value = next; n++; }\nconst cat = String(x.cat_name || '카테고리');\nconst title = `${cat} 수량 수정${n < rows.length ? ` (앞 ${n}종)` : ''}`;\nconst input = { type: 4, custom_id: 'qty', style: 2, label: '상품명 = 수량 (바꿀 줄만 고치세요)', max_length: 4000, required: false,\n  placeholder: '예: 참치마요 삼각김밥 = 3  (0 = 빼기 · 빈칸 = 그대로)', ...(value ? { value } : {}) };\nreturn [{ json: { response: { type: 'modal', modal: { custom_id: `qty:${ar.ar_id}:${p.category}`, title: title.length > 45 ? title.slice(0, 44) + '…' : title, components: [{ type: 1, components: [input] }] } } } }];\n"
+      },
+      "name": "입력창 만들기",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "72500000-0000-4000-8000-000000000004"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "name": "입력창 응답",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        880,
+        0
+      ],
+      "id": "72500000-0000-4000-8000-000000000005",
+      "notes": "단일 출구 — type modal(봇이 그대로 연다) · message(요청자 전용 안내)"
+    }
+  ],
+  "connections": {
+    "[N-21] 입력창 진입": {
+      "main": [
+        [
+          {
+            "node": "입력 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "입력 확인": {
+      "main": [
+        [
+          {
+            "node": "미리 채울 값",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "미리 채울 값": {
+      "main": [
+        [
+          {
+            "node": "입력창 만들기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "입력창 만들기": {
+      "main": [
+        [
+          {
+            "node": "입력창 응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 10,
+    "errorWorkflow": "@@WF:error_alert@@"
+  }
+}
