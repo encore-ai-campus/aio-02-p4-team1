@@ -105,6 +105,12 @@ def env_conf(env: str):
     return load_json(N8N / "env" / f"{env}.json")
 
 
+def missing_required_vars(conf) -> list:
+    """env 파일의 require_vars 중 값이 비어 있는 것. 비면 '가리지 않는다'로 동작하는 vars(채널 ID 등)를 prod 에서 막는다"""
+    v = conf.get("vars", {})
+    return [k for k in conf.get("require_vars", []) if not str(v.get(k) or "").strip()]
+
+
 def lock_path(env: str) -> Path:
     return N8N / "env" / f"{env}.lock.json"
 
@@ -443,6 +449,9 @@ def cmd_check(a):
             if isinstance(val, str) and val.strip().startswith("{"):
                 rep.add("FAIL", w["key"], "env", f"n8n/env/{a.env}.json 의 {kind.lower()} {k} 가 자리표시자({val}) — D-03 확정값으로 채운다")
 
+    for k in missing_required_vars(conf):
+        rep.add("FAIL", "-", "env", f"n8n/env/{a.env}.json 의 vars {k} 가 비어 있다 — require_vars 항목은 비워 두고 배포하지 않는다")
+
     # 설계 ID <-> 워크플로우 대조 (D-16 2절) — 설계서가 작성된 뒤(--design)에만 돈다
     id_rows = []
     targets = (("에이전트흐름설계서.md", r"\bN-\d{2}\b", "N-", "D-12 노드"),
@@ -482,6 +491,8 @@ def cmd_order(a):
 def cmd_build(a):
     m = manifest()
     conf = env_conf(a.env)
+    if missing_required_vars(conf):
+        die(f"n8n/env/{a.env}.json vars {missing_required_vars(conf)} 가 비어 있다 — require_vars 를 채운 뒤 배포한다")
     lock = load_lock(a.env)
     order, deps = topo_order(m, a.env)
     out = N8N / "dist" / a.env
@@ -554,6 +565,8 @@ class Api:
 def cmd_deploy(a):
     m = manifest()
     conf = env_conf(a.env)
+    if missing_required_vars(conf):
+        die(f"n8n/env/{a.env}.json vars {missing_required_vars(conf)} 가 비어 있다 — require_vars 를 채운 뒤 배포한다")
     lock = load_lock(a.env)
     order, deps = topo_order(m, a.env)
     wmap = {w["key"]: w for w in m["workflows"]}

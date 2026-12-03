@@ -4,6 +4,7 @@
     "LLM_MAIN_PROVIDER": "anthropic",
     "LLM_MAIN_MODEL": "claude-opus-5-5",
     "LLM_LIGHT_MODEL": "claude-haiku-5-5",
+    "LLM_AGENT_MODEL": "gpt-4.1-mini",
     "LLM_SUB_PROVIDER": "openai",
     "LLM_SUB_MODEL": "gpt-4.1-mini",
     "LLM_JUDGE_PROVIDER": "openai",
