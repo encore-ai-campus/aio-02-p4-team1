@@ -1,0 +1,147 @@
+[
+  {
+    "case": "T-14",
+    "source_file": "debug_router_20261204_105441.json",
+    "outer_http": 200,
+    "n8n_execution_id": "970",
+    "debug_execution_id": "968",
+    "ms": 38923,
+    "status": "ok"
+  },
+  {
+    "case": "T-15",
+    "source_file": "debug_router_20261203_102956.json",
+    "outer_http": 200,
+    "n8n_execution_id": "96",
+    "debug_execution_id": "95",
+    "ms": 102,
+    "status": "rejected"
+  },
+  {
+    "case": "T-16",
+    "source_file": "debug_router_20261203_103032.json",
+    "outer_http": 200,
+    "n8n_execution_id": "118",
+    "debug_execution_id": "117",
+    "ms": 1406,
+    "created": 0,
+    "ar_used": false,
+    "batch_drafted": false,
+    "status": "failed"
+  },
+  {
+    "case": "T-16",
+    "source_file": "debug_router_20261203_103233.json",
+    "outer_http": 200,
+    "n8n_execution_id": "122",
+    "debug_execution_id": "121",
+    "ms": 159,
+    "created": 1,
+    "ar_used": true,
+    "batch_drafted": true,
+    "status": "created"
+  },
+  {
+    "case": "T-17",
+    "source_file": "debug_router_20261203_103245.json",
+    "outer_http": 200,
+    "n8n_execution_id": "130",
+    "debug_execution_id": "129",
+    "ms": 192,
+    "created": 0,
+    "ar_used": false,
+    "batch_drafted": false,
+    "status": "in_progress"
+  },
+  {
+    "case": "T-17",
+    "source_file": "debug_router_20261203_103249.json",
+    "outer_http": 200,
+    "n8n_execution_id": "133",
+    "debug_execution_id": "132",
+    "ms": 317,
+    "created": 1,
+    "ar_used": true,
+    "batch_drafted": true,
+    "status": "created"
+  },
+  {
+    "case": "T-18",
+    "source_file": "debug_router_20261203_103301.json",
+    "outer_http": 200,
+    "n8n_execution_id": "135",
+    "debug_execution_id": "134",
+    "ms": 561,
+    "created": 0,
+    "ar_used": false,
+    "batch_drafted": false,
+    "status": "failed"
+  },
+  {
+    "case": "T-24",
+    "source_file": "debug_router_20261203_135328.json",
+    "outer_http": 200,
+    "status": "error",
+    "checks": {
+      "llm": "ok",
+      "db": "ok",
+      "odoo": "error",
+      "discord": "error"
+    }
+  },
+  {
+    "case": "T-24",
+    "source_file": "debug_router_20261203_135714.json",
+    "outer_http": 200,
+    "status": "ok",
+    "checks": {
+      "llm": "ok",
+      "db": "ok",
+      "odoo": "ok",
+      "discord": "ok"
+    }
+  },
+  {
+    "case": "T-26",
+    "source_file": "smoke_kma_20261204_095513.json",
+    "outer_http": 200,
+    "http": 403,
+    "ok": false
+  },
+  {
+    "case": "T-27",
+    "source_file": "smoke_weather_20261204_100059.json",
+    "outer_http": 200,
+    "http": 200,
+    "days": 10,
+    "missing_days": 0,
+    "ok": true
+  },
+  {
+    "case": "T-27",
+    "source_file": "smoke_weather_20261204_100103.json",
+    "outer_http": 200,
+    "http": 400,
+    "ok": false
+  },
+  {
+    "case": "T-29",
+    "source_file": "smoke_llm_20261203_092148.json",
+    "outer_http": 500
+  },
+  {
+    "case": "T-29",
+    "source_file": "smoke_llm_20261203_092419.json",
+    "outer_http": 200
+  },
+  {
+    "case": "T-29",
+    "source_file": "smoke_llm_20261203_134231.json",
+    "outer_http": 500
+  },
+  {
+    "case": "T-29",
+    "source_file": "debug_router_20261203_155303.json",
+    "outer_http": 500
+  }
+]
