@@ -6,3 +6,10 @@ __pycache__/
 node_modules/
 vendor/
 /erpilot-*.zip
+
+# 편AI점 n8n 구현 — PC마다 다른 값 · 개인 실행 기록 (docs/환경세팅가이드.md 11절)
+n8n/env/*.json
+!n8n/env/*.example.json
+n8n/dist/
+n8n/pull/
+n8n/runs/

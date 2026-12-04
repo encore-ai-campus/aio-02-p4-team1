@@ -1,0 +1,15 @@
+qid,query,gold,kind
+CP-01,납품 수량이 발주 수량보다 적으면 실제로 받은 수량만 입고 처리한다.,KB-RCV-04,ctrl_pos
+CP-02,안전재고는 예측보다 판매가 많을 때를 대비해 늘 남겨 두는 최소 수량이다.,KB-ORD-03,ctrl_pos
+CP-03,비밀번호를 5회 틀리면 30분 동안 잠긴다.,KB-ERP-08,ctrl_pos
+CN-01,납품 수량이 발주 수량보다 적으면 실제로 받은 수량만 입고 처리한다.,KB-ERP-08,ctrl_neg
+CN-02,비밀번호를 5회 틀리면 30분 동안 잠긴다.,KB-ORD-03,ctrl_neg
+CN-03,승인자 승인 시각 고른 전략 수정 내역은 1년간 보존한다.,KB-XXX-99,ctrl_neg
+OFF-01,오늘 서울 날씨 어때?,NONE,off
+OFF-02,점심 메뉴 추천해줘,NONE,off
+OFF-03,파이썬에서 리스트 정렬하는 법,NONE,off
+OFF-04,편의점 아르바이트 시급이 얼마야?,NONE,off
+OFF-05,택배 보내려면 어떻게 해?,NONE,off
+OFF-06,안녕,NONE,off
+OFF-07,담배 판매할 때 신분증 확인 기준은?,NONE,off
+OFF-08,매장 청소는 몇 시에 해?,NONE,off

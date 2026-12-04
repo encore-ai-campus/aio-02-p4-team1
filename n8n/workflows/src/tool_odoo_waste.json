@@ -1,0 +1,977 @@
+{
+  "name": "툴 · 일일 마감 폐기 (tool_odoo_waste)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "close_date"
+            },
+            {
+              "name": "dry_run"
+            },
+            {
+              "name": "trigger"
+            }
+          ]
+        }
+      },
+      "name": "마감 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "71050000-0000-4000-8000-000000000001",
+      "notes": "TOOL-105 close_waste (F-023). 쓰기 툴(Odoo 재고) — LLM 에 노출하지 않는다(D-10 결정 3). 입력은 일일 마감 스케줄(23:00)이 채운다. close_date 비우면 오늘(KST) · dry_run=true 면 Odoo · 업무 DB 에 쓰지 않고 대상만 보인다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 마감 준비 — TOOL-105 close_waste (F-023). 쓰기 툴 — LLM 에 노출하지 않는다(D-10 결정 3). 입력은 일일 마감 스케줄(23:00 · F-023)이 채운다\n// 폐기 대상(결정 31): 마감일 D 에 '내일 팔 수 없는' 재고 = 소비기한 날짜(KST) <= D + 1 (결정 17 — 소비기한 전날까지 판다)\n//   = 로트 expiration_date < (D + 2) 00:00 KST. Odoo 는 UTC 로 저장한다 → 경계를 UTC 로 바꾼다\n// 출처(origin) = '편AI점 마감 <D>' — 같은 날 두 번 돌아도 이 문자열로 이미 확정한 폐기를 찾아 건너뛴다(결정 32)\nconst b = $input.first().json || {};\nconst isDate = s => /^\\d{4}-\\d{2}-\\d{2}$/.test(String(s || '')) && !isNaN(Date.parse(s + 'T00:00:00Z'));\nconst today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);\nconst close_date = String(b.close_date || '').trim() || today;\nconst dry_run = b.dry_run === true || String(b.dry_run).toLowerCase() === 'true';\nconst errors = [];\nif (!isDate(close_date)) errors.push(`close_date 형식(YYYY-MM-DD) 아님: ${close_date}`);\nelse if (close_date > today) errors.push(`미래 마감일은 처리하지 않는다: ${close_date} > ${today}`);\nconst addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10);\nconst utc = d => new Date(Date.parse(d + 'T00:00:00+09:00')).toISOString().replace('T', ' ').slice(0, 19);\nconst cutoff = errors.length ? null : utc(addDays(close_date, 2));\nconst origin = `편AI점 마감 ${close_date}`;\nconst ctx = { lang: 'ko_KR', tz: 'Asia/Seoul' };\nreturn [{ json: { ok: !errors.length, errors, close_date: errors.length ? today : close_date, dry_run, trigger: String(b.trigger || 'schedule'), cutoff_utc: cutoff,\n  cutoff_rule: `소비기한(KST) <= ${errors.length ? '-' : addDays(close_date, 1)}`, origin, t0: Date.now(),\n  req_quants: { domain: [['location_id.usage', '=', 'internal'], ['lot_id', '!=', false], ['lot_id.expiration_date', '!=', false],\n                         ['lot_id.expiration_date', '<', cutoff || '1970-01-01 00:00:00'], ['quantity', '>', 0]],\n                fields: ['id', 'product_id', 'lot_id', 'location_id', 'company_id', 'quantity', 'reserved_quantity', 'expiration_date'], context: ctx, order: 'id' } } }];\n"
+      },
+      "name": "마감 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "71050000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH claim AS ( INSERT INTO daily_close (close_date, status, n8n_execution_id)  SELECT $1::date, 'running', $2::text WHERE NOT $3::boolean AND $4::boolean  ON CONFLICT (close_date) DO UPDATE SET status = 'running', started_at = now(), finished_at = NULL, n8n_execution_id = EXCLUDED.n8n_execution_id  WHERE daily_close.status IN ('failed','partial') OR (daily_close.status = 'running' AND daily_close.started_at < now() - interval '10 minutes')  RETURNING close_date) SELECT json_build_object('claimed', (SELECT count(*) FROM claim) = 1, 'before', (SELECT json_build_object('status', status, 'started_at', started_at, 'finished_at', finished_at, 'n8n_execution_id', n8n_execution_id) FROM daily_close WHERE close_date = $1::date), 'prev_retry', (SELECT coalesce(retry_products, '[]'::jsonb) FROM daily_close WHERE close_date = $1::date - 1)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.close_date, $execution.id, $json.dry_run, $json.ok ] }}"
+        }
+      },
+      "name": "마감 선점",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        0
+      ],
+      "id": "71050000-0000-4000-8000-000000000003",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "daily_close(close_date PK) 선점 — done 이면 건너뜀 · failed · partial · 10분 지난 running 만 다시. dry_run · 입력 오류는 선점 안 함. 전날 retry_products 를 함께 읽는다"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ ($('마감 준비').first().json.ok && ($('마감 준비').first().json.dry_run || ($json.x || {}).claimed)) ? 0 : 1 }}"
+      },
+      "name": "선점 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "71050000-0000-4000-8000-000000000004",
+      "notes": "0 진행(선점함 또는 dry_run) · 1 건너뜀(같은 날 이미 done · 다른 실행이 진행 중) 또는 입력 오류 → 마감 결과"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/stock.quant/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('마감 준비').first().json.req_quants) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "기한 경과 재고",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        -100
+      ],
+      "id": "71050000-0000-4000-8000-000000000005",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// 조회 본문 — 기한 경과 재고(quant) 해석 + 다음 조회 3건의 본문. 조회 실패를 '대상 0건'으로 바꾸지 않는다(read_error)\nconst p = $('마감 준비').first().json;\nconst r = $input.first().json || {};\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst q = parse(r);\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst quants = q.ok ? q.rows.map(x => ({ quant_id: x.id, product_id: m2o(x.product_id)[0], product: m2o(x.product_id)[1], lot_id: m2o(x.lot_id)[0], lot: m2o(x.lot_id)[1],\n  location_id: m2o(x.location_id)[0], location: m2o(x.location_id)[1], company_id: m2o(x.company_id)[0], qty: Number(x.quantity) || 0, reserved: Number(x.reserved_quantity) || 0,\n  expiration_date: x.expiration_date || null })) : [];\nconst pids = [...new Set(quants.map(x => x.product_id))];\nreturn [{ json: { quants_ok: q.ok, quants_error: q.ok ? null : q.error, quants,\n  // 이미 있는 마감 폐기: 오늘 출처의 전부(확정 · 초안) + 지난 마감의 미확정 초안(다시 쓴다 — 같은 로트로 초안이 두 개 생기지 않게)\n  req_moves: { domain: ['&', '&', ['is_scrap', '=', true], ['origin', '=like', '편AI점 마감 %'], '|', ['origin', '=', p.origin], ['state', 'not in', ['done', 'cancel']]],\n               fields: ['id', 'state', 'origin', 'reference', 'product_id', 'lot_ids', 'location_id', 'location_dest_id', 'quantity', 'product_uom_qty', 'company_id', 'date'], order: 'id' },\n  req_products: { domain: [['id', 'in', pids]], fields: ['id', 'display_name', 'standard_price', 'uom_id'], context: { lang: 'ko_KR' } },\n  req_locations: { domain: [['usage', '=', 'inventory']], fields: ['id', 'name', 'complete_name', 'company_id'] } } }];\n"
+      },
+      "name": "조회 본문",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ],
+      "id": "71050000-0000-4000-8000-000000000006"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/stock.move/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req_moves) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "기존 폐기 확인",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        -100
+      ],
+      "id": "71050000-0000-4000-8000-000000000007",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/product.product/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('조회 본문').first().json.req_products) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "상품 원가",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        -100
+      ],
+      "id": "71050000-0000-4000-8000-000000000008",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/stock.location/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('조회 본문').first().json.req_locations) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "폐기 위치",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -100
+      ],
+      "id": "71050000-0000-4000-8000-000000000009",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// 폐기 계획 — 재고(quant) 1건 = 폐기 1건. 열쇠 = 상품 | 로트 | 위치\n// ① 오늘 출처로 이미 확정(done)된 열쇠 → 건너뛴다(같은 날 두 번 돌아도 중복 폐기 없음 · 결정 32). 확정되면 재고가 0 이 되므로 보통은 대상에 나타나지도 않는다\n// ② 미확정 초안(draft 등)이 있는 열쇠 → 그 초안을 다시 확정한다(새로 만들지 않는다)  ③ 나머지 → 새로 만든다\n// 폐기 위치: 회사별 inventory 위치 중 이름이 Scrap · 폐기 인 것. 없으면 비워서 Odoo 기본(회사 폐기 위치)에 맡긴다\n// 원가 = 상품 원가(standard_price) × 수량 — 엔진(F-010)이 쓰는 원가와 같은 값\nconst p = $('마감 준비').first().json; const rd = $('조회 본문').first().json;\nconst before = ($('마감 선점').first().json || {}).x || {};\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst mv = parse($('기존 폐기 확인').first().json || {}); const pr = parse($('상품 원가').first().json || {}); const lc = parse($('폐기 위치').first().json || {});\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst reasons = [];\nif (!rd.quants_ok) reasons.push(`기한 경과 재고 조회 실패: ${rd.quants_error}`);\nif (!mv.ok) reasons.push(`기존 폐기 확인 실패: ${mv.error} — 확인 없이 만들지 않는다`);\nif (!pr.ok) reasons.push(`상품 원가 조회 실패: ${pr.error}`);\nconst key = (pid, lot, loc) => `${pid}|${lot}|${loc}`;\nconst moves = mv.ok ? mv.rows : [];\nconst moveKey = m => key(m2o(m.product_id)[0], (m.lot_ids || [])[0], m2o(m.location_id)[0]);\nconst doneToday = new Set(moves.filter(m => m.state === 'done' && m.origin === p.origin).map(moveKey));\nconst drafts = new Map();\nfor (const m of moves) if (!['done', 'cancel'].includes(m.state) && !drafts.has(moveKey(m))) drafts.set(moveKey(m), m);\nconst prod = new Map((pr.ok ? pr.rows : []).map(x => [x.id, x]));\nconst scrapLoc = {};\nfor (const l of (lc.ok ? lc.rows : [])) { const c = m2o(l.company_id)[0]; if (/scrap|폐기/i.test(String(l.name || '')) && !(c in scrapLoc)) scrapLoc[c] = l.id; }\nconst targets = rd.quants.map(q => {\n  const pp = prod.get(q.product_id) || {}; const unit = Number(pp.standard_price) || 0; const k = key(q.product_id, q.lot_id, q.location_id);\n  const d = drafts.get(k);\n  return { key: k, product_id: q.product_id, name: pp.display_name || q.product, lot_id: q.lot_id, lot: q.lot, location_id: q.location_id, company_id: q.company_id,\n    qty: q.qty, reserved: q.reserved, expiration_date: q.expiration_date, unit_cost: unit, cost: Math.round(unit * q.qty * 100) / 100,\n    action: doneToday.has(k) ? 'already_done' : d ? 'reuse_draft' : 'create', draft_id: d ? d.id : null, draft_qty: d ? Number(d.quantity) : null,\n    warnings: [...(q.reserved > 0 ? [`예약 ${q.reserved} 포함`] : []), ...(d && Number(d.quantity) !== q.qty ? [`초안 수량 ${d.quantity} ≠ 재고 ${q.qty} — 초안 수량대로 확정, 남는 수량은 다음 마감`] : [])] };\n});\nconst to_create = targets.filter(t => t.action === 'create').map(t => ({ key: t.key,\n  vals: { product_id: t.product_id, product_uom_qty: t.qty, quantity: t.qty, lot_ids: [[6, 0, [t.lot_id]]], location_id: t.location_id,\n          ...(scrapLoc[t.company_id] ? { location_dest_id: scrapLoc[t.company_id] } : {}), company_id: t.company_id, origin: p.origin, is_scrap: true } }));\nconst to_scrap_existing = targets.filter(t => t.action === 'reuse_draft').map(t => ({ key: t.key, move_id: t.draft_id }));\nconst prev = Array.isArray(before.prev_retry) ? before.prev_retry : [];\nconst tkeys = new Set(targets.map(t => t.key));\nconst prev_retry = prev.map(x => ({ ...x, now: tkeys.has(x.key) ? 'retry_today' : 'not_found_today' }));\nreturn [{ json: { ok: reasons.length === 0, reasons, dry_run: p.dry_run, close_date: p.close_date, origin: p.origin, targets, to_create, to_scrap_existing, prev_retry,\n  scrap_location: scrapLoc, existing_moves: moves.length } }];\n"
+      },
+      "name": "폐기 계획",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -100
+      ],
+      "id": "71050000-0000-4000-8000-000000000010"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ !$json.ok || $json.dry_run ? 2 : $json.to_create.length ? 0 : $json.to_scrap_existing.length ? 1 : 2 }}"
+      },
+      "name": "계획 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2200,
+        -100
+      ],
+      "id": "71050000-0000-4000-8000-000000000011",
+      "notes": "0 새로 만들 폐기 있음 → 생성 · 1 다시 쓸 초안만 있음 → 확정 목록 · 2 할 일 없음 · dry_run · 조회 실패 → 결과 정리"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 생성 목록 — 새로 만들 폐기 1건 = 항목 1개. '폐기 초안 생성'이 항목마다 1번씩 create 한다\n// 한 번에 여러 건(vals_list 2개 이상)을 보내면 Odoo 20 이 lot_ids 처리에서 'Expected singleton' 500 을 내고 전부 롤백한다(2026-12-03 dev 실측 · 실행 361)\nreturn $('폐기 계획').first().json.to_create.map(t => ({ json: { key: t.key, vals: t.vals } }));\n"
+      },
+      "name": "생성 목록",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        -320
+      ],
+      "id": "71050000-0000-4000-8000-000000000021"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/stock.move/create",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ vals_list: [ $json.vals ] }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "폐기 초안 생성",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        -320
+      ],
+      "id": "71050000-0000-4000-8000-000000000012",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "notes": "항목마다 1건씩 create(한 번에 여러 건이면 Odoo 가 Expected singleton 으로 전부 거부 — 생성 목록 참고). 재시도 없음 — 쓰기는 응답이 불확실해도 다시 보내지 않는다(REQ-023). 만들어졌으면 다음 실행의 '기존 폐기 확인'이 초안으로 찾아 다시 쓴다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 확정 목록 — 확정할 폐기 1건 = 항목 1개(action_scrap 은 한 건씩 — 확정 반복이 1건씩 넣는다)\n// 새로 만든 초안 id 는 '폐기 초안 생성'의 항목별 응답(생성 목록과 같은 순서, 응답 1개 = [id])에서 읽는다\n// 생성 응답이 오류 · 불확실한 상품은 확정하지 않는다 → 결과 정리가 그 상품 사유로 재시도 목록에 넣고, 다음 실행의 '기존 폐기 확인'이 초안을 찾는다\nconst plan = $('폐기 계획').first().json;\nconst ids = {}, createErrors = {};\nif ($('폐기 초안 생성').isExecuted) {\n  const rs = $('폐기 초안 생성').all().map(i => i.json || {});\n  plan.to_create.forEach((t, i) => {\n    const r = rs[i] || {};\n    try { const raw = r.body ?? r.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw;\n          const id = Array.isArray(v) && v.length === 1 ? (typeof v[0] === 'object' ? v[0].id : v[0]) : null;\n          if (id) ids[t.key] = id; else createErrors[t.key] = String((v && (v.message || v.name)) || `HTTP ${r.statusCode || '-'}`).slice(0, 300); }\n    catch (e) { createErrors[t.key] = String(r.error?.message || '응답 없음(시간 초과 · 연결 끊김)').slice(0, 300); }\n  });\n}\nconst errs = Object.values(createErrors);\nconst meta = { create_error: errs.length ? errs[0] : null, create_errors: createErrors, created_ids: Object.values(ids) };\nconst items = [];\nfor (const t of plan.to_create) if (ids[t.key]) items.push({ key: t.key, move_id: ids[t.key], how: 'created_now' });\nfor (const t of plan.to_scrap_existing) items.push({ key: t.key, move_id: t.move_id, how: 'reuse_draft' });\nif (!items.length) return [{ json: { skip: true, ...meta } }];\nreturn items.map(x => ({ json: { ...x, skip: false, ...meta } }));\n"
+      },
+      "name": "확정 목록",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -100
+      ],
+      "id": "71050000-0000-4000-8000-000000000013"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.skip ? 1 : 0 }}"
+      },
+      "name": "확정 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2750,
+        100
+      ],
+      "id": "71050000-0000-4000-8000-000000000019",
+      "notes": "0 확정할 폐기(항목별) · 1 없음(초안 생성 실패 · 불확실) → 다시 읽기만"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "name": "확정 반복",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2860,
+        100
+      ],
+      "id": "71050000-0000-4000-8000-000000000020",
+      "notes": "Loop Over Items — 확정할 폐기를 1건씩 '폐기 확정'으로 보낸다(action_scrap 은 ensure_one). loop(1) → 폐기 확정 → 다시 이 노드 · done(0) = 확정 응답 전부(목록 순서) → 폐기 다시 읽기. 반복 횟수 = 확정 목록 길이(상한 = 그날 대상 수) — 뒤로 가는 연결은 이 한 곳뿐"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/stock.move/action_scrap",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ids: [ $json.move_id ] }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "폐기 확정",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        -60
+      ],
+      "id": "71050000-0000-4000-8000-000000000014",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "notes": "폐기 1건 = 1번 호출(action_scrap 은 ensure_one) — 확정 반복(Loop Over Items)이 1건씩 넣는다. 재시도 없음. 재고가 모자라면 Odoo 가 확정하지 않고 안내 창(action)을 돌려준다 → 다시 읽기에서 draft 로 남아 재시도 목록으로 간다"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/stock.move/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => { const q = $('조회 본문').first().json.req_moves; const ids = (($('폐기 계획').first().json || {}).to_scrap_existing || []).map(x => x.move_id).filter(Boolean); return ids.length ? { ...q, domain: ['|', ['id', 'in', ids], ...q.domain] } : q; })()) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "폐기 다시 읽기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3300,
+        100
+      ],
+      "id": "71050000-0000-4000-8000-000000000015",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "executeOnce": true,
+      "notes": "지난 마감 초안을 오늘 확정한 것(reuse_draft)도 ID 로 다시 읽는다(2026-12-04 검수)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 결과 정리 — Odoo 를 다시 읽어 실제로 확정(done)된 폐기를 기준으로 기록한다(응답이 아니라 Odoo 상태가 기준)\n// waste = 오늘 출처로 확정된 폐기 전부(같은 날 두 번째 실행이어도 전체 목록) · retry_products = 대상인데 확정 안 된 것(다음 날 재시도 · 알림)\n// status: done(대상 0 또는 전부 확정) · partial(일부만) · failed(대상 있는데 확정 0 · 조회 실패) · dry_run(쓰지 않음)\nconst p = $('마감 준비').first().json; const plan = $('폐기 계획').first().json;\nconst before = ($('마감 선점').first().json || {}).x || {};\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return { ok: Array.isArray(v), v }; } catch (e) { return { ok: false, v: null }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst key = (pid, lot, loc) => `${pid}|${lot}|${loc}`;\nconst base = { close_date: p.close_date, dry_run: p.dry_run, origin: p.origin, cutoff_rule: p.cutoff_rule };\nconst sum = a => Math.round(a.reduce((s, x) => s + x, 0) * 100) / 100;\nif (!plan.ok) {\n  const retry = (plan.prev_retry || []).map(x => ({ ...x, reason: '조회 실패로 오늘 처리 못 함' }));\n  return [{ json: { ...base, status: p.dry_run ? 'dry_run' : 'failed', reasons: plan.reasons, waste: { lines: [], by_product: [], total_qty: 0, total_cost: 0 }, retry_products: retry, targets: plan.targets } }];\n}\n// 확정 응답(항목별) — 오류 · 안내 창(재고 부족)을 사유로 남긴다\nconst scrapWhy = {};\n// 확정 응답은 '확정 반복'의 done 출력(0)에서 읽는다 — 반복마다 '폐기 확정'은 1건씩 돌아 그 노드의 마지막 실행에는 마지막 1건만 남는다\nif ($('확정 반복').isExecuted) {\n  const list = $('확정 목록').all().map(i => i.json).filter(j => !j.skip);\n  $('확정 반복').all(0).forEach((it, i) => {\n    const r = it.json || {}; const L = list[i]; if (!L) return;\n    const pv = parse(r); const code = Number(r.statusCode || 0);\n    scrapWhy[L.key] = code >= 400 ? `확정 오류 HTTP ${code}: ${String((pv.v && (pv.v.message || pv.v.name)) || '').slice(0, 200)}`\n      : !code ? `확정 응답 없음(${String(r.error?.message || '시간 초과').slice(0, 120)})`\n      : (pv.v && typeof pv.v === 'object' && pv.v.res_model === 'stock.warn.insufficient.qty.scrap') ? '재고 부족 — Odoo 가 확정하지 않음(수량 확인 필요)' : null;\n  });\n}\nconst listMeta = $('확정 목록').isExecuted ? ($('확정 목록').first().json || {}) : {};\nconst reread = $('폐기 다시 읽기').isExecuted ? parse($('폐기 다시 읽기').first().json || {}) : parse($('기존 폐기 확인').first().json || {});\nconst moves = reread.ok ? reread.v : [];\nconst tByKey = new Map(plan.targets.map(t => [t.key, t]));\n// 지난 마감 초안을 오늘 확정(reuse_draft)한 것은 출처가 지난날이라도 오늘 폐기로 센다(2026-12-04 검수 — 실패로 남고 원가에서 빠지던 결함)\nconst reused = new Set((plan.to_scrap_existing || []).map(x => x.move_id));\nconst lines = moves.filter(m => m.state === 'done' && (m.origin === p.origin || reused.has(m.id))).map(m => {\n  const k = key(m2o(m.product_id)[0], (m.lot_ids || [])[0], m2o(m.location_id)[0]); const t = tByKey.get(k) || {};\n  const qty = Number(m.quantity) || 0; const unit = t.unit_cost ?? null;\n  return { key: k, product_id: m2o(m.product_id)[0], name: t.name || m2o(m.product_id)[1], lot_id: (m.lot_ids || [])[0] || null, lot: t.lot || null, location_id: m2o(m.location_id)[0],\n           qty, unit_cost: unit, cost: unit === null ? null : Math.round(unit * qty * 100) / 100, move_id: m.id, reference: m.reference || null };\n});\nconst doneKeys = new Set(lines.map(l => l.key));\nconst stateByKey = new Map(moves.map(m => [key(m2o(m.product_id)[0], (m.lot_ids || [])[0], m2o(m.location_id)[0]), m.state]));\nconst retry = p.dry_run ? [] : plan.targets.filter(t => !doneKeys.has(t.key)).map(t => ({ key: t.key, product_id: t.product_id, name: t.name, lot_id: t.lot_id, lot: t.lot, location_id: t.location_id,\n  qty: t.qty, cost: t.cost, expiration_date: t.expiration_date,\n  reason: scrapWhy[t.key] || (t.action === 'create' && (listMeta.create_errors ? listMeta.create_errors[t.key] : listMeta.create_error) ? `초안 생성 실패: ${listMeta.create_errors ? listMeta.create_errors[t.key] : listMeta.create_error}` : stateByKey.has(t.key) ? `확정 안 됨(state ${stateByKey.get(t.key)})` : '초안 없음(생성 응답 불확실 — 다음 실행이 확인부터)') }));\nconst byP = new Map();\nfor (const l of lines) { const a = byP.get(l.product_id) || { product_id: l.product_id, name: l.name, qty: 0, cost: 0 }; a.qty += l.qty; a.cost = Math.round((a.cost + (l.cost || 0)) * 100) / 100; byP.set(l.product_id, a); }\nconst waste = { lines, by_product: [...byP.values()], total_qty: sum(lines.map(l => l.qty)), total_cost: sum(lines.map(l => l.cost || 0)) };\nconst status = p.dry_run ? 'dry_run' : !reread.ok ? 'failed' : retry.length === 0 ? 'done' : lines.length ? 'partial' : 'failed';\nreturn [{ json: { ...base, status, reasons: reread.ok ? [] : ['폐기 다시 읽기 실패 — 확정 여부를 모름(다음 실행이 확인부터)'], waste, retry_products: retry,\n  targets: plan.targets, prev_retry: plan.prev_retry, scrap_location: plan.scrap_location } }];\n"
+      },
+      "name": "결과 정리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        0
+      ],
+      "id": "71050000-0000-4000-8000-000000000016"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE daily_close SET status = $2::text, waste = $3::jsonb, retry_products = $4::jsonb, finished_at = now() WHERE close_date = $1::date AND n8n_execution_id = $5::text AND NOT $6::boolean RETURNING json_build_object('close_date', close_date, 'status', status) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.close_date, $json.status, JSON.stringify($json.waste), JSON.stringify($json.retry_products), $execution.id, $json.dry_run ] }}"
+        }
+      },
+      "name": "결과 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3740,
+        0
+      ],
+      "id": "71050000-0000-4000-8000-000000000017",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "daily_close 상태 · 폐기 사본 · 재시도 목록. 선점한 실행(n8n_execution_id)만 쓴다 · dry_run 은 쓰지 않는다"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 마감 결과 — 단일 출구. status: done · partial · failed · dry_run · skipped(같은 날 이미 done · 다른 실행이 진행 중) · invalid_args\n// alert = 발주 채널 오류 알림(태그 없음 · F-023 예외 처리) 문구. 보내는 것은 부르는 쪽(일일 마감 흐름 · F-047) 몫 — 이 툴은 Discord 를 모른다\n// 결과는 F-037 일일 보고가 쓴다(waste.by_product · total_cost)\nconst p = $('마감 준비').first().json;\nconst before = ($('마감 선점').first().json || {}).x || {};\nconst out = { tool: 'close_waste', close_date: p.close_date, dry_run: p.dry_run, trigger: p.trigger, n8n_execution_id: $execution.id, elapsed_ms: Date.now() - p.t0 };\nif (!p.ok) return [{ json: { ...out, status: 'invalid_args', errors: p.errors, alert: null } }];\nif (!$('결과 정리').isExecuted)\n  return [{ json: { ...out, status: 'skipped', reason: before.before && before.before.status === 'done' ? '같은 날 마감 폐기가 이미 끝났다(중복 폐기 없음)' : '다른 실행이 진행 중이다(10분 안)',\n                    before: before.before, alert: null } }];\nconst r = $('결과 정리').first().json;\nconst rec = $('결과 기록').first().json || {};\nconst won = n => Math.round(n).toLocaleString('ko-KR');\nconst alert = ['partial', 'failed'].includes(r.status)\n  ? `[일일 마감] ${p.close_date} 폐기 처리 ${r.status === 'failed' ? '실패' : '일부 실패'} — 확정 ${r.waste.lines.length}건 · 실패 ${r.retry_products.length}건(${r.retry_products.slice(0, 5).map(x => `${x.name} ${x.qty}`).join(', ')}${r.retry_products.length > 5 ? ' 외' : ''}). 다음 마감에서 다시 처리합니다.${r.reasons.length ? ' 사유: ' + r.reasons.join(' / ') : ''}`\n  : null;\nreturn [{ json: { ...out, status: r.status, recorded: !!rec.x, reasons: r.reasons, cutoff_rule: r.cutoff_rule,\n  waste: r.waste, retry_products: r.retry_products, prev_retry: r.prev_retry, targets: r.targets.map(t => ({ key: t.key, name: t.name, lot: t.lot, qty: t.qty, cost: t.cost, action: t.action, expiration_date: t.expiration_date, warnings: t.warnings })),\n  scrap_location: r.scrap_location,\n  planned: { count: r.targets.filter(t => t.action !== 'already_done').length, qty: r.targets.filter(t => t.action !== 'already_done').reduce((s, t) => s + t.qty, 0),\n             cost: Math.round(r.targets.filter(t => t.action !== 'already_done').reduce((s, t) => s + t.cost, 0) * 100) / 100 },\n  summary: p.dry_run ? `${p.close_date} 폐기 예정(dry_run) ${r.targets.filter(t => t.action !== 'already_done').reduce((s, t) => s + t.qty, 0)}개 · 원가 ${won(r.targets.filter(t => t.action !== 'already_done').reduce((s, t) => s + t.cost, 0))}원 — 쓰지 않음`\n    : `${p.close_date} 폐기 ${r.waste.total_qty}개 · 원가 ${won(r.waste.total_cost)}원${r.retry_products.length ? ` · 재시도 ${r.retry_products.length}건` : ''}`, alert } }];\n"
+      },
+      "name": "마감 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        0
+      ],
+      "id": "71050000-0000-4000-8000-000000000018"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 시작 준비: 업무 식별자만 뽑는다. 원문 메시지 · 키는 남기지 않는다(산출물 양식 6절)\nconst j = $json || {};\nconst b = (j.body && typeof j.body === 'object') ? j.body : {};\nlet ref_kind = '', ref_id = '';\nfor (const k of [\"batch_id\", \"ar_id\", \"session_id\", \"request_id\", \"close_date\", \"run_id\"]) {\n  const v = j[k] ?? b[k];\n  if (v !== undefined && v !== null && v !== '' && typeof v !== 'object') { ref_kind = k; ref_id = String(v).slice(0, 80); break; }\n}\nreturn { json: { flow: \"daily\", workflow_key: \"tool_odoo_waste\", workflow_name: String($workflow.name || ''),\n  execution_id: String($execution.id), mode: \"subworkflow\" + ($execution.mode === 'test' ? ':test' : ''), ref_kind, ref_id,\n  items: $(\"마감 입력\").all().length } };"
+      },
+      "id": "log-tool_odoo_waste-sprep",
+      "name": "[LOG] 시작 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, items)\n  SELECT $1::text, '시작', 'start', $2::text, $3::text, $4::text, NULLIF($5::text, ''), 'system', NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int\n  WHERE NOT EXISTS (SELECT 1 FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작')\n  RETURNING id)\nSELECT count(*)::int AS logged FROM ins;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.workflow_name, $json.mode, $json.ref_kind, $json.ref_id, $json.items ] }}"
+        }
+      },
+      "id": "log-tool_odoo_waste-slog",
+      "name": "[LOG] 시작 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패(DB 장애)는 흐름을 멈추지 않는다 · 시작 한 줄(sql/07_exec_log.sql). 항목마다 돌지만 행은 실행당 1줄"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 입력 복원: 시작 기록(Postgres)의 출력 대신 트리거 항목을 그대로 다음 노드에 넘긴다 (항목 짝 유지)\nconst it = $(\"마감 입력\").item;\nreturn it.binary ? { json: it.json, binary: it.binary } : { json: it.json };"
+      },
+      "id": "log-tool_odoo_waste-sres",
+      "name": "[LOG] 입력 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 종료 준비: 출구 출력에서 결과 코드 · 상태 · 오류 코드만 뽑는다\nconst out = $input.all();\nconst j = (out[0] && out[0].json) || {};\nconst pick = (v, n) => (v === undefined || v === null || typeof v === 'object') ? '' : String(v).slice(0, n);\nconst SECRET_RE = new RegExp(['s' + 'k-[A-Za-z0-9_-]{8,}', 'ey' + 'JhbGci[A-Za-z0-9_.-]*', 'gh[pousr]_[A-Za-z0-9]{10,}', 'post' + 'gres(?:ql)?:[^ ]+', 'Bearer +[A-Za-z0-9._-]+', 'Bot +[A-Za-z0-9._-]{20,}'].join('|'), 'g');\nconst eo = j.error ?? (j.body && typeof j.body === 'object' ? j.body.error : undefined);   // 웹훅 응답은 body.error\nconst e = (eo && typeof eo === 'object') ? (eo.code || eo.message) : eo;\nconst result = pick(j.result ?? j.outcome ?? j.verdict ?? j.code ?? (j.ok === true ? 'ok' : j.ok === false ? 'not_ok' : ''), 60);\nreturn [{ json: { flow: \"daily\", workflow_key: \"tool_odoo_waste\", actor: \"external\", execution_id: String($execution.id),\n  result, status_to: pick(j.status, 40), error_code: pick(e, 200).replace(SECRET_RE, '[가림]').slice(0, 120), items: out.length } }];"
+      },
+      "id": "log-tool_odoo_waste-eprep",
+      "name": "[LOG] 종료 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, result, status_to, error_code, items, duration_ms)\nSELECT $1::text, '종료', 'ok', $2::text, $3::text, s.workflow_name, s.mode, $4::text, s.ref_kind, s.ref_id,\n       NULLIF($5::text, ''), NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int,\n       CASE WHEN s.created_at IS NULL THEN NULL ELSE (extract(epoch FROM clock_timestamp() - s.created_at) * 1000)::int END\nFROM (SELECT 1) one\nLEFT JOIN LATERAL (SELECT * FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작' ORDER BY id LIMIT 1) s ON true\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.actor, $json.result, $json.status_to, $json.error_code, $json.items ] }}"
+        }
+      },
+      "id": "log-tool_odoo_waste-elog",
+      "name": "[LOG] 종료 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        4180,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패는 흐름을 멈추지 않는다 · 종료 한 줄 · 처리시간(시작 기록부터 ms)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 출구 복원: 원래 출구의 출력을 그대로 돌려준다 (서브워크플로우 반환값 · 웹훅 응답 유지)\nreturn $(\"마감 결과\").all().map(it => it.binary ? { json: it.json, binary: it.binary } : { json: it.json });"
+      },
+      "id": "log-tool_odoo_waste-eres",
+      "name": "[LOG] 출구 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4400,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "마감 입력": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "마감 준비": {
+      "main": [
+        [
+          {
+            "node": "마감 선점",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "마감 선점": {
+      "main": [
+        [
+          {
+            "node": "선점 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "선점 가르기": {
+      "main": [
+        [
+          {
+            "node": "기한 경과 재고",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "마감 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "기한 경과 재고": {
+      "main": [
+        [
+          {
+            "node": "조회 본문",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "조회 본문": {
+      "main": [
+        [
+          {
+            "node": "기존 폐기 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "기존 폐기 확인": {
+      "main": [
+        [
+          {
+            "node": "상품 원가",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "상품 원가": {
+      "main": [
+        [
+          {
+            "node": "폐기 위치",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "폐기 위치": {
+      "main": [
+        [
+          {
+            "node": "폐기 계획",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "폐기 계획": {
+      "main": [
+        [
+          {
+            "node": "계획 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "계획 가르기": {
+      "main": [
+        [
+          {
+            "node": "생성 목록",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "확정 목록",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "결과 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "폐기 초안 생성": {
+      "main": [
+        [
+          {
+            "node": "확정 목록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "확정 목록": {
+      "main": [
+        [
+          {
+            "node": "확정 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "확정 가르기": {
+      "main": [
+        [
+          {
+            "node": "확정 반복",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "폐기 다시 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "폐기 확정": {
+      "main": [
+        [
+          {
+            "node": "확정 반복",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "폐기 다시 읽기": {
+      "main": [
+        [
+          {
+            "node": "결과 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "결과 정리": {
+      "main": [
+        [
+          {
+            "node": "결과 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "결과 기록": {
+      "main": [
+        [
+          {
+            "node": "마감 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "확정 반복": {
+      "main": [
+        [
+          {
+            "node": "폐기 다시 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "폐기 확정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "생성 목록": {
+      "main": [
+        [
+          {
+            "node": "폐기 초안 생성",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 입력 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 입력 복원": {
+      "main": [
+        [
+          {
+            "node": "마감 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "마감 결과": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 출구 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300
+  }
+}

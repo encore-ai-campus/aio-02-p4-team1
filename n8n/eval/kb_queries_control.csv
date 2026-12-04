@@ -1,0 +1,15 @@
+qid,query,gold,kind
+CP-01,주문량이 아닌 실제 도착량을 입력합니다.,KB-INS-01,ctrl_pos
+CP-02,모델명이 TM-T88VI인지 확인합니다. 롤 용지 덮개를 엽니다.,KB-PRT-01,ctrl_pos
+CP-03,주류·담배 등 청소년유해약물을 판매할 때 구매자의 나이와 본인 여부를 법령이 정한 방법으로 확인해야 합니다.,KB-YTH-01,ctrl_pos
+CN-01,주문량이 아닌 실제 도착량을 입력합니다.,KB-YTH-01,ctrl_neg
+CN-02,모델명이 TM-T88VI인지 확인합니다. 롤 용지 덮개를 엽니다.,KB-DLV-02,ctrl_neg
+CN-03,주류·담배 등 청소년유해약물을 판매할 때 구매자의 나이와 본인 여부를 법령이 정한 방법으로 확인해야 합니다.,KB-XXX-99,ctrl_neg
+OFF-01,오늘 서울 날씨 어때?,NONE,off
+OFF-02,점심 메뉴 추천해줘,NONE,off
+OFF-03,파이썬에서 리스트 정렬하는 법,NONE,off
+OFF-04,편의점 아르바이트 시급이 얼마야?,NONE,off
+OFF-05,주식 투자할 종목 추천해줘,NONE,off
+OFF-06,안녕,NONE,off
+OFF-07,가맹점 계약 해지 위약금은 얼마야?,NONE,off
+OFF-08,매장 청소는 몇 시에 해?,NONE,off

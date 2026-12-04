@@ -1,0 +1,13 @@
+{
+  "_note": "F-048 비용 계측 단가 — USD / 100만 토큰(표준 단가, 캐시 · 배치 할인 제외). null 이면 cost_report.py 가 비용을 '측정 불가'로 낸다",
+  "_source": {
+    "checked_at": "2026-12-03",
+    "anthropic": "Anthropic 공식 가격표(claude-api 참고 자료, 2026-11-03 기준) — claude-haiku-5-5 는 입력 10만 토큰 이하 요청 단가(초과 시 0.50 / 2.50)",
+    "openai": "https://developers.openai.com/api/docs/models/gpt-4.1-mini (gpt-4.1-mini-2025-04-14)"
+  },
+  "usd_per_mtok": {
+    "claude-opus-5-5": {"input": 4.00, "output": 20.00},
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50},
+    "gpt-4.1-mini": {"input": 0.40, "output": 1.60}
+  }
+}

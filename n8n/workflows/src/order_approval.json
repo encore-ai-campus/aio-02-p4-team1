@@ -1,0 +1,637 @@
+{
+  "name": "승인 처리 (order_approval)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "ar_id"
+            },
+            {
+              "name": "action"
+            },
+            {
+              "name": "discord_user_id"
+            },
+            {
+              "name": "approver_name"
+            },
+            {
+              "name": "channel_id"
+            }
+          ]
+        }
+      },
+      "name": "승인 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "72800000-0000-4000-8000-000000000001",
+      "notes": "[N-28] 승인 처리 — order_main 이 권한 검사(N-23, can_approve) 통과 뒤에만 부른다. ar_id = 버튼 custom_id(신뢰하지 않고 DB 상태를 다시 읽는다), discord_user_id · approver_name = 세션"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH cur AS (SELECT a.ar_id, a.batch_id, a.seq, a.status, a.strategy, a.lines, a.total_amount, a.decision, b.status AS batch_status  FROM approval_request a JOIN order_batch b ON b.batch_id = a.batch_id WHERE a.ar_id = $1::text), upd AS (UPDATE approval_request SET decision = $2::text, decided_by = $3::text, decided_at = now()  WHERE ar_id = $1::text AND status = 'open' AND decision IS NULL AND $3::text <> '' RETURNING ar_id, batch_id), bu AS (UPDATE order_batch SET status = $2::text, updated_at = now() WHERE batch_id = (SELECT batch_id FROM upd) RETURNING batch_id) SELECT json_build_object('cur', (SELECT row_to_json(cur) FROM cur), 'updated', (SELECT count(*) FROM upd) = 1, 'orig', (SELECT json_object_agg(product_id, verdict) FROM batch_item WHERE batch_id = (SELECT batch_id FROM cur))) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $json.ar_id || '', $json.action === 'approve' ? 'approved' : 'rejected', $json.discord_user_id || '' ] }}"
+        }
+      },
+      "name": "결정 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "id": "72800000-0000-4000-8000-000000000002",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "F-017 ② 상태 확인 ③ 원자적 결정. cur = 결정 전 상태(사유 문구용)"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.x && $json.x.updated && $('승인 입력').first().json.action === 'approve' ? 0 : 1 }}"
+      },
+      "name": "결정 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "72800000-0000-4000-8000-000000000003",
+      "notes": "0 승인 기록됨 → 재검증 · 1 거절 · 이미 처리 · 대체됨 · 없음 → 결과"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_odoo_fetch@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "batch_id": "={{ $('결정 기록').first().json.x.cur.batch_id }}",
+            "as_of": "",
+            "period_from": "",
+            "period_to": "",
+            "analysis_days": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "batch_id",
+              "displayName": "batch_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "as_of",
+              "displayName": "as_of",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "period_from",
+              "displayName": "period_from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "period_to",
+              "displayName": "period_to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "analysis_days",
+              "displayName": "analysis_days",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[TOOL-101] 재수집",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        -100
+      ],
+      "id": "72800000-0000-4000-8000-000000000004",
+      "notes": "F-018 ① 최신 재고 · 입고 예정 · 단가",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:order_engine@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "batch_id": "={{ $('결정 기록').first().json.x.cur.batch_id }}",
+            "fetch_json": "={{ JSON.stringify($json) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "batch_id",
+              "displayName": "batch_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "fetch_json",
+              "displayName": "fetch_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[TOOL-102] 재계산",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        -100
+      ],
+      "id": "72800000-0000-4000-8000-000000000005",
+      "notes": "F-018 ① F-009 · F-012 다시 계산(승인 수량은 바꾸지 않는다)",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 재검증 판정 — F-018: 최신 재고 · 단가로 엔진(F-009 ~ F-012)을 다시 돌린 결과와 승인 내역을 비교한다. 승인 수량은 바꾸지 않는다(사람이 정한 수량)\n// 재승인 조건(하나라도): 단가가 바뀐 상품 · 합계 금액 변동 ± 정책 reapproval_total_pct 초과 · 판정이 바뀐 상품(원래 판정 → 다른 판정)\n// 최신 값 조회 실패 → unavailable(초안을 만들지 않고 결정을 되돌린다 — 다시 승인 버튼을 누를 수 있다)\nconst d = $('결정 기록').first().json.x; const ar = d.cur;\nconst f = $('[TOOL-101] 재수집').first().json || {};\nconst e = $('[TOOL-102] 재계산').isExecuted ? ($('[TOOL-102] 재계산').first().json || {}) : {};\nconst now = new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nif (!['ok', 'partial'].includes(f.status) || e.status !== 'ok')\n  return [{ json: { result: 'unavailable', revalidation: { result: 'unavailable', checked_at: now, error: `최신 값 조회 실패(${f.status || '-'} / ${e.status || '-'})` } } }];\nconst byId = new Map((e.products || []).map(p => [p.product_id, p]));\nconst changes = []; const newLines = [];\nfor (const l of (ar.lines || [])) {\n  const p = byId.get(l.product_id);\n  const cost = p ? ((p.optimization && p.optimization.cost) || (p.supplier && p.supplier.unit_cost) || p.standard_cost || null) : null;\n  const verdict = p && p.verdict ? p.verdict.verdict : null;\n  if (!p) changes.push({ product_id: l.product_id, name: l.name, kind: 'missing', text: '최신 데이터에서 상품을 찾지 못함' });\n  else {\n    if (cost !== null && Math.abs(Number(cost) - Number(l.unit_cost)) > 0.5) changes.push({ product_id: l.product_id, name: l.name, kind: 'unit_cost', before: l.unit_cost, after: cost });\n    // 판정 비교 기준 = 그 배치의 원래 판정(사람이 넣은 검토 필요 · 발주 불필요 상품은 그 판정 그대로면 변화 없음). 원래 추천이면 지금도 추천이거나,\n    // 기본 전략으로는 0 이지만 이 줄의 전략(재제안 · 전략 버튼)으로는 수량이 있으면 변화 없음 — 재계산은 재제안 조건 없이 돌기 때문(2026-12-04 검수)\n    const before = (d.orig || {})[l.product_id] || 'recommend';\n    const stillOk = verdict === 'recommend' || (p.verdict && p.verdict.reason_code === 'zero_qty' && p.strategies && p.strategies[l.strategy] && Number(p.strategies[l.strategy].q) > 0);\n    if (before === 'recommend' ? !stillOk : verdict !== before) changes.push({ product_id: l.product_id, name: l.name, kind: 'verdict', before, after: verdict, reason: p.verdict.reason_code });\n  }\n  const uc = cost ?? l.unit_cost;\n  newLines.push({ ...l, unit_cost: uc, amount: Math.round(Number(l.qty) * Number(uc)), supplier_id: (p && p.supplier && p.supplier.partner_id) || l.supplier_id });\n}\nconst before = Number(ar.total_amount) || 0; const after = newLines.reduce((s, l) => s + l.amount, 0);\nconst pct = before ? Math.round((after - before) / before * 10000) / 100 : 0;\nconst lim = Number(((e.store_policy || {}).reapproval_total_pct || {}).value ?? 3);   // 정책 reapproval_total_pct(기본 3%)\nif (Math.abs(pct) > lim) changes.push({ kind: 'total', before, after, pct, limit: lim });\nconst result = changes.length ? 'fail' : 'pass';\nconst seq = Number(ar.seq) + 1; const newAr = ar.ar_id.replace(/-\\d+$/, `-${seq}`);\nreturn [{ json: { result, revalidation: { result, checked_at: now, total_before: before, total_after: after, pct, changes: changes.slice(0, 50), changes_total: changes.length, engine_execution_id: e.n8n_execution_id || null },\n  new_ar: result === 'fail' ? { ar_id: newAr, seq, lines: newLines, total: after } : null } }];\n"
+      },
+      "name": "재검증 판정",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ],
+      "id": "72800000-0000-4000-8000-000000000006"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH rv AS (UPDATE approval_request SET revalidation = $3::jsonb,  decision = CASE WHEN $2::text = 'unavailable' THEN NULL ELSE decision END, decided_by = CASE WHEN $2::text = 'unavailable' THEN NULL ELSE decided_by END,  decided_at = CASE WHEN $2::text = 'unavailable' THEN NULL ELSE decided_at END, status = CASE WHEN $2::text = 'fail' THEN 'superseded' WHEN $2::text = 'unavailable' AND EXISTS (SELECT 1 FROM order_batch nb WHERE nb.created_at > (SELECT ob.created_at FROM order_batch ob WHERE ob.batch_id = approval_request.batch_id) AND nb.status <> 'failed') THEN 'superseded' ELSE status END  WHERE ar_id = $1::text RETURNING ar_id, batch_id, strategy, status), na AS (INSERT INTO approval_request (ar_id, batch_id, seq, parent_ar_id, created_reason, status, strategy, lines, total_amount)  SELECT ($4::jsonb)->>'ar_id', rv.batch_id, (($4::jsonb)->>'seq')::int, rv.ar_id, 'reapproval', 'open', rv.strategy, ($4::jsonb)->'lines', (($4::jsonb)->>'total')::numeric  FROM rv WHERE $2::text = 'fail' RETURNING ar_id), bu AS (UPDATE order_batch SET status = CASE WHEN (SELECT status FROM rv) = 'superseded' AND $2::text = 'unavailable' THEN 'superseded' ELSE 'posted' END, updated_at = now() WHERE batch_id = (SELECT batch_id FROM rv) AND $2::text IN ('fail', 'unavailable') RETURNING batch_id) SELECT json_build_object('rv', (SELECT count(*) FROM rv), 'new_ar', (SELECT ar_id FROM na)) AS x;",
+        "options": {
+          "queryReplacement": "={{ [ $('승인 입력').first().json.ar_id, $json.result, JSON.stringify($json.revalidation), JSON.stringify($json.new_ar) ] }}"
+        }
+      },
+      "name": "재검증 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        -100
+      ],
+      "id": "72800000-0000-4000-8000-000000000007",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "revalidation 기록. fail → 이 요청 superseded + 새 승인 요청(reapproval, 수량 그대로 · 새 단가) · 배치 posted. unavailable → 결정을 되돌린다(다시 승인 가능)"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $('재검증 판정').first().json.result === 'pass' && Number((($json.x) || {}).rv) === 1 ? 0 : 1 }}"
+      },
+      "name": "재검증 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1540,
+        -100
+      ],
+      "id": "72800000-0000-4000-8000-000000000008",
+      "notes": "0 통과 · 재검증 기록 1행 → 초안 · 1 재승인 · 재검증 불가 · 기록 실패 → 결과 (F-020 예외: 기록 없는 초안 금지)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:tool_purchase_draft@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ar_id": "={{ $('승인 입력').first().json.ar_id }}",
+            "discord_user_id": "={{ $('승인 입력').first().json.discord_user_id }}",
+            "approver_name": "={{ $('승인 입력').first().json.approver_name }}",
+            "channel_id": "={{ $('승인 입력').first().json.channel_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "ar_id",
+              "displayName": "ar_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "discord_user_id",
+              "displayName": "discord_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "approver_name",
+              "displayName": "approver_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel_id",
+              "displayName": "channel_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[TOOL-103] 초안",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1760,
+        -200
+      ],
+      "id": "72800000-0000-4000-8000-000000000009",
+      "notes": "TOOL-103 create_purchase_draft (F-019) — 확인부터 · 선점 · 한 번 생성. 전 공급처 생성되면 승인 요청 used · 배치 drafted",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 승인 결과 — 단일 출구. status: drafted · draft_partial · draft_failed(초안 단계) · rejected · reapproval(재검증 변동 → 새 승인 요청) · unavailable(재검증 불가)\n//                          · already(이미 처리) · superseded(새 계획으로 대체됨) · not_found\n// text = 발주 채널에 올릴 결과 문구(F-017 ⑤ 거절 후 안내 SCR-108 · F-018 · F-019). 승인자 이름은 표시명만(식별자 아님)\n// orig = 원래 계획 · 최종 내역 메시지의 상태 라벨 · 색 · 상태 줄(디자인 v1 상태별 색 막대). restore = 원래 모양으로 되돌림(재검증 불가 — 다시 누를 수 있게)\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626, pending: 0xFFC107 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 4행(2026-12-03 디자인 발주점검.svg) — 1행 발주 전략 3: 보수형 · 균형형 · 공격형(지금 전략은 파랑 + ✓. 다시 누르면 직접 고친 수량을 그 전략 값으로 되돌린다)\n// · 2행 보기: 품절 임박 · 검토 필요 · 카테고리별(F-056, 회색 — 처리된 계획도 보기는 된다) · 3행 수량 수정(F-016 ⑦, 회색) · 4행 승인 · 초안 만들기(초록) · 거절(빨강)\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: k === cur ? 1 : 2, label: `${SN[k]}형${k === cur ? ' ✓' : ''}`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off })).concat([{ type: 2, style: 2, label: '일별 시뮬레이션', custom_id: `act:sim:${ar_id}` }]) },\n  { type: 1, components: [{ type: 2, style: 2, label: '카테고리별', custom_id: `act:cat:${ar_id}` },\n                          { type: 2, style: 2, label: '수량 수정', custom_id: `act:catpick:${ar_id}`, disabled: off },\n                          { type: 2, style: 2, label: '품절 임박', custom_id: `act:soon:${ar_id}` },\n                          { type: 2, style: 2, label: '검토 필요', custom_id: `act:review:${ar_id}` }] },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off },\n                          { type: 2, style: 2, label: '조건 바꿔 다시', custom_id: `act:replan:${ar_id}`, disabled: off }] }];\n// 상태가 바뀌면 버튼을 모두 끈다 — 보기 버튼(act:cat · act:soon · act:review)만 남긴다(처리된 계획도 보기만 된다, F-056 예외 처리. 대체된 계획은 누르면 안내)\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: !/^act:(cat|soon|review|sim):/.test(String(c.custom_id || '')) })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer, ...(em.fields ? { fields: em.fields } : {}) };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst inp = $('승인 입력').first().json; const d = ($('결정 기록').first().json || {}).x || {};\nconst ar = d.cur; const who = inp.approver_name || '승인자';\nconst out = { ar_id: inp.ar_id, action: inp.action };\nif (!ar) return [{ json: { ...out, status: 'not_found', text: '승인 요청을 찾지 못했습니다.' } }];\nif (!d.updated) {\n  if (ar.status === 'superseded' || ar.batch_status === 'superseded') return [{ json: { ...out, status: 'superseded', text: '새 계획으로 대체된 계획입니다. 최신 계획 메시지에서 승인하세요.' } }];\n  return [{ json: { ...out, status: 'already', text: `이미 처리된 요청입니다(${ar.decision === 'approved' ? '승인' : ar.decision === 'rejected' ? '거절' : ar.status}).` } }];\n}\nif (inp.action === 'reject')\n  return [{ json: { ...out, status: 'rejected', orig: { label: '거절됨', color: 'muted', line: `거절됨(${who}, ${kstNow()})` },\n    text: '[거절됨] 오늘은 이 계획으로 초안을 만들지 않습니다.\\n다시 만들려면 `/발주점검`, 기준을 바꾸려면 `/정책`을 쓰세요.' } }];\nconst rv = $('재검증 판정').first().json;\nif (rv.result === 'unavailable')\n  return [{ json: { ...out, status: 'unavailable', restore: true, text: `재검증 불가 — ${rv.revalidation.error}. 초안을 만들지 않았습니다. 잠시 뒤 승인을 다시 눌러 주세요.` } }];\nif (rv.result === 'fail') {\n  const c = rv.revalidation.changes; const n = rv.new_ar;\n  const rows = c.slice(0, 8).map(x => x.kind === 'unit_cost' ? `${x.name} · 단가 ${won(x.before)} → ${won(x.after)}` : x.kind === 'verdict' ? `${x.name} · 판정 추천 → ${x.after}`\n    : x.kind === 'total' ? `합계 ${won(x.before)} → ${won(x.after)} (${x.pct}%)` : `${x.name || ''} ${x.text || x.kind}`);\n  const embed = { title: '[재승인 요청] 승인 뒤 값이 바뀌었습니다', color: COLOR.warning, footer: { text: FOOT_RULE },\n    description: clip([`배치 \\`${ar.batch_id}\\` · 승인 요청 \\`${n.ar_id}\\``, '', '승인 뒤 최신 값을 다시 확인했더니 바뀐 값이 있습니다. 초안은 만들지 않았습니다.', '',\n      `**변동 내역** (${rv.revalidation.changes_total}건)`, ...rows, '',\n      `**합계 ${won(ar.total_amount)} → ${won(n.total)} (${signWon(n.total - ar.total_amount)})** · ${n.lines.length}종`, '', '이 내역으로 다시 승인해 주세요.'].join('\\n'), 4000) };\n  return [{ json: { ...out, status: 'reapproval', new_ar_id: n.ar_id, rec_ar: n.ar_id,\n    orig: { label: '승인 대기', color: 'warning', line: '승인 뒤 값이 바뀌어 새 승인 요청을 냈습니다 — 아래 재승인 요청에서 승인하세요' },\n    new_payload: { embeds: [embed], components: orderButtons(n.ar_id, ar.strategy), allowed_mentions: { parse: [] } } } }];\n}\n// F-020 예외 — 재검증 결과를 기록하지 못했으면 초안을 만들지 않았다(기록 없는 초안 금지). 승인 결정은 이미 기록돼 다시 누를 수 없으므로 운영자 확인으로 넘긴다\nif (!$('[TOOL-103] 초안').isExecuted)\n  return [{ json: { ...out, status: 'draft_failed', orig: { label: '확인 필요', color: 'danger', line: '이력 기록 실패 — 초안을 만들지 않았습니다' }, text: '이력을 기록하지 못해 초안을 만들지 않았습니다. 운영자에게 알려 주세요.' } }];\nconst t = $('[TOOL-103] 초안').first().json || {};\nconst drafts = (t.drafts || []).filter(x => x.po).map(x => x.po);\nconst st = t.status === 'created' ? 'drafted' : t.status === 'partial' ? 'draft_partial' : 'draft_failed';\nconst nsup = new Set((t.drafts || []).map(x => x.supplier_id)).size;\nconst po = drafts.map(x => '`' + x + '`').join(' ');\nconst orig = st === 'drafted' ? { label: '초안 생성 완료', color: 'success', line: `초안 생성 완료 — Odoo ${po} · 승인자 ${who} · ${kstNow()}` }\n  : st === 'draft_partial' ? { label: '초안 일부 생성', color: 'warning', line: `승인됨 · 초안 일부 실패 — 만들어진 초안 ${po || '없음'}` }\n  : { label: '초안 생성 실패', color: 'danger', line: '승인됨 · 초안 생성 실패 — 담당자가 Odoo 를 확인해 주세요' };\nconst head = st === 'drafted' ? `[초안 생성 완료] Odoo ${po} · 승인자 ${who} · ${kstNow()}` : st === 'draft_partial' ? `[초안 일부 실패] ${ar.batch_id} · 승인자 ${who} · 만들어진 초안 ${po || '없음'}` : `[초안 생성 실패] ${ar.batch_id} · 승인자 ${who}`;\nreturn [{ json: { ...out, status: st, orig, drafts, tool103: { status: t.status, reasons: t.reasons || null },\n  text: `${head}\\n-# 합계 ${won(ar.total_amount)} · 공급처 ${nsup}곳 · 재검증 통과(합계 변동 ${rv.revalidation.pct}%) · Odoo 초안이며 발주는 확정되지 않았습니다`\n    + `${t.reasons ? '\\n사유: ' + t.reasons.join(' / ') : ''}${st !== 'drafted' ? '\\n같은 승인으로 두 번 만들지 않습니다 — 담당자가 Odoo 를 확인해 주세요.' : ''}` } }];\n"
+      },
+      "name": "승인 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ],
+      "id": "72800000-0000-4000-8000-000000000010"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 시작 준비: 업무 식별자만 뽑는다. 원문 메시지 · 키는 남기지 않는다(산출물 양식 6절)\nconst j = $json || {};\nconst b = (j.body && typeof j.body === 'object') ? j.body : {};\nlet ref_kind = '', ref_id = '';\nfor (const k of [\"batch_id\", \"ar_id\", \"session_id\", \"request_id\", \"close_date\", \"run_id\"]) {\n  const v = j[k] ?? b[k];\n  if (v !== undefined && v !== null && v !== '' && typeof v !== 'object') { ref_kind = k; ref_id = String(v).slice(0, 80); break; }\n}\nreturn { json: { flow: \"order\", workflow_key: \"order_approval\", workflow_name: String($workflow.name || ''),\n  execution_id: String($execution.id), mode: \"subworkflow\" + ($execution.mode === 'test' ? ':test' : ''), ref_kind, ref_id,\n  items: $(\"승인 입력\").all().length } };"
+      },
+      "id": "log-order_approval-sprep",
+      "name": "[LOG] 시작 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, items)\n  SELECT $1::text, '시작', 'start', $2::text, $3::text, $4::text, NULLIF($5::text, ''), 'system', NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int\n  WHERE NOT EXISTS (SELECT 1 FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작')\n  RETURNING id)\nSELECT count(*)::int AS logged FROM ins;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.workflow_name, $json.mode, $json.ref_kind, $json.ref_id, $json.items ] }}"
+        }
+      },
+      "id": "log-order_approval-slog",
+      "name": "[LOG] 시작 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패(DB 장애)는 흐름을 멈추지 않는다 · 시작 한 줄(sql/07_exec_log.sql). 항목마다 돌지만 행은 실행당 1줄"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 입력 복원: 시작 기록(Postgres)의 출력 대신 트리거 항목을 그대로 다음 노드에 넘긴다 (항목 짝 유지)\nconst it = $(\"승인 입력\").item;\nreturn it.binary ? { json: it.json, binary: it.binary } : { json: it.json };"
+      },
+      "id": "log-order_approval-sres",
+      "name": "[LOG] 입력 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 종료 준비: 출구 출력에서 결과 코드 · 상태 · 오류 코드만 뽑는다\nconst out = $input.all();\nconst j = (out[0] && out[0].json) || {};\nconst pick = (v, n) => (v === undefined || v === null || typeof v === 'object') ? '' : String(v).slice(0, n);\nconst SECRET_RE = new RegExp(['s' + 'k-[A-Za-z0-9_-]{8,}', 'ey' + 'JhbGci[A-Za-z0-9_.-]*', 'gh[pousr]_[A-Za-z0-9]{10,}', 'post' + 'gres(?:ql)?:[^ ]+', 'Bearer +[A-Za-z0-9._-]+', 'Bot +[A-Za-z0-9._-]{20,}'].join('|'), 'g');\nconst eo = j.error ?? (j.body && typeof j.body === 'object' ? j.body.error : undefined);   // 웹훅 응답은 body.error\nconst e = (eo && typeof eo === 'object') ? (eo.code || eo.message) : eo;\nconst result = pick(j.result ?? j.outcome ?? j.verdict ?? j.code ?? (j.ok === true ? 'ok' : j.ok === false ? 'not_ok' : ''), 60);\nreturn [{ json: { flow: \"order\", workflow_key: \"order_approval\", actor: \"rule\", execution_id: String($execution.id),\n  result, status_to: pick(j.status, 40), error_code: pick(e, 200).replace(SECRET_RE, '[가림]').slice(0, 120), items: out.length } }];"
+      },
+      "id": "log-order_approval-eprep",
+      "name": "[LOG] 종료 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, result, status_to, error_code, items, duration_ms)\nSELECT $1::text, '종료', 'ok', $2::text, $3::text, s.workflow_name, s.mode, $4::text, s.ref_kind, s.ref_id,\n       NULLIF($5::text, ''), NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int,\n       CASE WHEN s.created_at IS NULL THEN NULL ELSE (extract(epoch FROM clock_timestamp() - s.created_at) * 1000)::int END\nFROM (SELECT 1) one\nLEFT JOIN LATERAL (SELECT * FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작' ORDER BY id LIMIT 1) s ON true\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.actor, $json.result, $json.status_to, $json.error_code, $json.items ] }}"
+        }
+      },
+      "id": "log-order_approval-elog",
+      "name": "[LOG] 종료 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2200,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패는 흐름을 멈추지 않는다 · 종료 한 줄 · 처리시간(시작 기록부터 ms)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 출구 복원: 원래 출구의 출력을 그대로 돌려준다 (서브워크플로우 반환값 · 웹훅 응답 유지)\nreturn $(\"승인 결과\").all().map(it => it.binary ? { json: it.json, binary: it.binary } : { json: it.json });"
+      },
+      "id": "log-order_approval-eres",
+      "name": "[LOG] 출구 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "승인 입력": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "결정 기록": {
+      "main": [
+        [
+          {
+            "node": "결정 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "결정 가르기": {
+      "main": [
+        [
+          {
+            "node": "[TOOL-101] 재수집",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "승인 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[TOOL-101] 재수집": {
+      "main": [
+        [
+          {
+            "node": "[TOOL-102] 재계산",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[TOOL-102] 재계산": {
+      "main": [
+        [
+          {
+            "node": "재검증 판정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "재검증 판정": {
+      "main": [
+        [
+          {
+            "node": "재검증 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "재검증 기록": {
+      "main": [
+        [
+          {
+            "node": "재검증 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "재검증 가르기": {
+      "main": [
+        [
+          {
+            "node": "[TOOL-103] 초안",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "승인 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[TOOL-103] 초안": {
+      "main": [
+        [
+          {
+            "node": "승인 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 입력 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 입력 복원": {
+      "main": [
+        [
+          {
+            "node": "결정 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "승인 결과": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 출구 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300
+  }
+}

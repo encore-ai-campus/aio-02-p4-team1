@@ -1,0 +1,605 @@
+{
+  "name": "툴 · 판매 조회 (tool_sales)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            },
+            {
+              "name": "date_from"
+            },
+            {
+              "name": "date_to"
+            },
+            {
+              "name": "metric"
+            }
+          ]
+        }
+      },
+      "name": "판매 입력",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "70020000-0000-4000-8000-000000000001",
+      "notes": "TOOL-002 get_sales (F-034 · 폐기 실적 F-023). LLM 툴(Call Workflow Tool 로 Agent 에 붙는다 — D-15). 읽기 전용 · 세션 입력 없음(매장 공용 데이터, D-10 0.1절). 입력은 D-10 2절 스키마의 LLM 입력만"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 요청 준비 — TOOL-002 get_sales (F-034 판매 · F-023 폐기 실적). LLM 입력 query · date_from · date_to · metric. 세션 입력 없음\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst bare = s => String(s || '').replace(/^\\[[^\\]]*\\]\\s*/, '').trim().toLowerCase();\n// 기간: 비우면 최근 7일(어제까지). 보유 기간(2026-09-01 ~) 밖은 잘라내고 range_note 로 알린다. 오늘 이후는 오늘까지\nconst b = $input.first().json || {};\nconst q = String(b.query ?? '').trim() || '전체';\nconst metric = String(b.metric || 'sales').trim();\nconst isDate = s => /^\\d{4}-\\d{2}-\\d{2}$/.test(String(s || '')) && !isNaN(Date.parse(s + 'T00:00:00Z'));\nconst addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10);\nconst today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);\nconst HOLD_FROM = '2026-09-01';\nconst errors = []; const notes = [];\nif (q.length > 50) errors.push('query 는 50자 이하');\nif (!['sales', 'waste'].includes(metric)) errors.push('metric 은 sales · waste');\nconst df = String(b.date_from || '').trim(), dt = String(b.date_to || '').trim();\nif (df && !isDate(df)) errors.push(`date_from 형식(YYYY-MM-DD) 아님: ${df}`);\nif (dt && !isDate(dt)) errors.push(`date_to 형식(YYYY-MM-DD) 아님: ${dt}`);\nlet to = isDate(dt) ? dt : addDays(today, -1); let from = isDate(df) ? df : addDays(to, -6);\nif (to > today) { notes.push(`오늘(${today}) 이후는 기록이 없어 오늘까지만`); to = today; }\nif (from < HOLD_FROM) { notes.push(`보유 기간은 ${HOLD_FROM} 부터 — 그 이전은 뺐다`); from = HOLD_FROM; }\nif (!errors.length && from > to) errors.push(`기간이 보유 범위 밖이거나 시작이 끝보다 늦다(${from} ~ ${to})`);\nconst days = errors.length ? 0 : Math.round((Date.parse(to) - Date.parse(from)) / 86400e3) + 1;\nconst utc = d => new Date(Date.parse(d + 'T00:00:00+09:00')).toISOString().replace('T', ' ').slice(0, 19);\nconst pfrom = errors.length ? from : addDays(from, -days), pto = errors.length ? to : addDays(from, -1);\nreturn [{ json: { ok: !errors.length, errors, query: q, metric, t0: Date.now(), as_of: new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00'),\n  period: { from, to, days }, prev: { from: pfrom, to: pto, in_range: pfrom >= HOLD_FROM }, range_note: notes.join(' · ') || null, utc_from: utc(from), utc_to: utc(addDays(to, 1)), utc_pfrom: utc(pfrom), utc_pto: utc(addDays(pto, 1)),\n  req_cats: { domain: [['name', 'ilike', q]], fields: ['id', 'name'], context: { lang: 'ko_KR' } } } }];\n"
+      },
+      "name": "요청 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "70020000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/pos.category/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req_cats) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "name": "카테고리 찾기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "70020000-0000-4000-8000-000000000003",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "notes": "읽기 — 일시 오류 1회 재시도. 실패는 결과 노드가 error 로 낸다(0 으로 바꾸지 않는다)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 상품 조건 — 카테고리 이름이 query 와 같으면(대소문자 무시) 카테고리 조회, 아니면 상품명 · 상품 코드 부분 일치\nconst ALLOW_ALL = true; const PRODUCT_FIELDS = ['id', 'display_name', 'default_code', 'pos_categ_ids'];\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst bare = s => String(s || '').replace(/^\\[[^\\]]*\\]\\s*/, '').trim().toLowerCase();\n// 상품 범위는 TOOL-101(F-004)과 같다: 판매 가능 · POS 판매 · 재고 관리 상품\nconst p = $('요청 준비').first().json;\nconst c = parse($input.first().json || {});\nconst cats = c.ok ? c.rows : [];\nconst all = ['전체', '매장 전체', 'all'].includes(p.query.toLowerCase());\nconst cat = cats.find(x => String(x.name).toLowerCase() === p.query.toLowerCase()) || null;\nconst PROD = [['sale_ok', '=', true], ['available_in_pos', '=', true], ['is_storable', '=', true]];\nconst mode = !p.ok ? 'invalid' : all && ALLOW_ALL ? 'all' : cat ? 'category' : 'product';\nconst domain = mode === 'category' ? [...PROD, ['pos_categ_ids', 'in', [cat.id]]] : mode === 'product' ? [...PROD, '|', ['name', 'ilike', p.query], ['default_code', 'ilike', p.query]] : [['id', '=', 0]];\nreturn [{ json: { mode, cat, cats_ok: c.ok, cats_error: c.ok ? null : c.error, cat_candidates: cats.slice(0, 5).map(x => ({ id: x.id, name: x.name })),\n  req_products: { domain, fields: PRODUCT_FIELDS, context: { lang: 'ko_KR' }, order: 'id', limit: mode === 'category' ? 2000 : 51 } } }];\n"
+      },
+      "name": "상품 조건",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "70020000-0000-4000-8000-000000000004"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/product.product/search_read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req_products) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "name": "상품 찾기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "70020000-0000-4000-8000-000000000005",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "notes": "읽기 — 일시 오류 1회 재시도. 실패는 결과 노드가 error 로 낸다(0 으로 바꾸지 않는다)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 집계 본문 — 대상(전체 · 카테고리 · 상품 1개) 확정 후 판매 집계 본문 두 벌(이번 기간 · 직전 같은 길이 기간). 순판매 = 반품(음수) 포함 합계(F-034)\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst bare = s => String(s || '').replace(/^\\[[^\\]]*\\]\\s*/, '').trim().toLowerCase();\n// 집계는 Odoo POS 판매 보고(report.pos.order)를 KST 날짜로 묶는다 — TOOL-101 과 같은 매장 · 상품 범위\nconst p = $('요청 준비').first().json; const f = $('상품 조건').first().json;\nconst r = parse($input.first().json || {}); const prods = r.ok ? r.rows : [];\nlet status = 'ok', candidates = [], ids = [], label = '매장 전체', codes = '*';\nif (f.mode === 'category') { ids = prods.map(x => x.id); codes = prods.map(x => x.default_code).filter(Boolean).join(','); label = `카테고리 ${f.cat.name}`; }\nelse if (f.mode === 'product') {\n  const exact = prods.filter(x => bare(x.display_name) === p.query.toLowerCase() || String(x.default_code || '').toLowerCase() === p.query.toLowerCase());\n  const one = prods.length === 1 ? prods[0] : exact.length === 1 ? exact[0] : null;\n  if (one) { ids = [one.id]; codes = String(one.default_code || ''); label = one.display_name; }\n  else if (prods.length > 1) { status = 'candidates'; candidates = prods.slice(0, 5).map(x => ({ product: x.display_name, category: m2o((x.pos_categ_ids || [])[0])[1] || null })); }\n  else if (f.cat_candidates.length) { status = 'candidates'; candidates = f.cat_candidates.map(x => ({ product: null, category: x.name })); }\n  else status = 'not_found';\n}\nif (status !== 'ok' || f.mode === 'invalid') codes = '';   // 모의 판매 집계도 대상 없음\nconst filt = f.mode === 'category' ? [['product_id.pos_categ_ids', 'in', [f.cat.id]]] : f.mode === 'product' ? [['product_id', 'in', ids.length ? ids : [0]]] : [];\nconst base = [['state', 'in', ['paid', 'done', 'invoiced']], ['config_id.name', '=', 'ERPilot 편의점'], ['product_id.sale_ok', '=', true], ['product_id.available_in_pos', '=', true], ['product_id.is_storable', '=', true], ...filt];\nconst go = p.ok && f.mode !== 'invalid' && status === 'ok' && p.metric === 'sales';\nconst grp = (a, b) => ({ domain: go ? [['date', '>=', a], ['date', '<', b], ...base] : [['id', '=', 0]], groupby: ['date:day'], aggregates: ['product_qty:sum', 'price_total:sum', '__count'], context: { tz: 'Asia/Seoul', lang: 'ko_KR' } });\nreturn [{ json: { status, candidates, ids, label, codes, read_ok: r.ok, read_error: r.ok ? null : r.error, req_sales: grp(p.utc_from, p.utc_to), req_prev: grp(p.utc_pfrom, p.utc_pto) } }];\n"
+      },
+      "name": "집계 본문",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "70020000-0000-4000-8000-000000000006"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/report.pos.order/formatted_read_group",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req_sales) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "name": "판매 집계",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        0
+      ],
+      "id": "70020000-0000-4000-8000-000000000007",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "notes": "읽기 — 일시 오류 1회 재시도. 실패는 결과 노드가 error 로 낸다(0 으로 바꾸지 않는다)"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=@@VAR:ODOO_URL@@/json/2/report.pos.order/formatted_read_group",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Odoo-Database",
+              "value": "@@VAR:ODOO_DB@@"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('집계 본문').first().json.req_prev) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "name": "이전 기간 집계",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        0
+      ],
+      "id": "70020000-0000-4000-8000-000000000008",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "notes": "읽기 — 일시 오류 1회 재시도. 실패는 결과 노드가 error 로 낸다(0 으로 바꾸지 않는다)"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- 모의 판매(sql/06_mock_pos_sale.sql) — 활성 기간 1개(가장 최근 적재)의 날짜별 수량 · 금액. 대상 = 상품 코드 목록($3, '*' = 매장 전체)\n-- 판매 결과가 그 기간 날짜는 Odoo 집계 대신 이 값을 쓴다(TOOL-101 과 같은 규칙 — 같은 기간 이중 집계 금지). 표가 없으면 오류 → Odoo 만\nSELECT json_build_object('source', p.source, 'from', p.date_from::text, 'to', p.date_to::text,\n  'days', COALESCE((SELECT json_agg(x ORDER BY x.d) FROM (\n     SELECT (m.sold_at AT TIME ZONE 'Asia/Seoul')::date::text AS d, sum(m.qty) AS qty, sum(m.qty * coalesce(m.unit_price, 0)) AS amount\n     FROM mock_pos_sale m\n     WHERE m.source = p.source\n       AND (m.sold_at AT TIME ZONE 'Asia/Seoul')::date BETWEEN $1::date AND $2::date\n       AND ($3 = '*' OR m.product_code = ANY(string_to_array($3, ',')))\n     GROUP BY 1) x), '[]'::json)) AS mock\nFROM (SELECT * FROM mock_sales_period WHERE active ORDER BY loaded_at DESC LIMIT 1) p",
+        "options": {
+          "queryReplacement": "={{ [ $('요청 준비').first().json.prev.from, $('요청 준비').first().json.period.to, $('집계 본문').first().json.codes ] }}"
+        }
+      },
+      "name": "모의 판매 집계",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "id": "70020000-0000-4000-8000-fffffffffff1",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "executeOnce": true,
+      "notes": "팀 모의 POS 판매(2026-11-03 ~ 12-02) — 발주 엔진(TOOL-101)과 같은 판매로 답하게 한다. 표 없음 · 기간 없음이면 Odoo 판매만",
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT close_date::text AS close_date, waste FROM daily_close WHERE close_date BETWEEN $1::date AND $2::date AND status IN ('done','partial') ORDER BY close_date;",
+        "options": {
+          "queryReplacement": "={{ [ $('요청 준비').first().json.period.from, $('요청 준비').first().json.period.to ] }}"
+        }
+      },
+      "name": "폐기 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1980,
+        0
+      ],
+      "id": "70020000-0000-4000-8000-000000000009",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "daily_close 의 확정 폐기(done · partial) — TOOL-105 가 쓴 waste 사본"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 결과 — 단일 출구. metric sales: total{qty, amount} · 직전 같은 길이 기간 대비 변화 · by_day(31일 이하일 때) · by_weekday\nconst parse = x => { try { const raw = x.body ?? x.data; const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String((v && (v.message || v.name)) || `HTTP ${x.statusCode || '-'}`).slice(0, 200) }; } catch (e) { return { ok: false, error: String(x.error?.message || '응답 해석 실패').slice(0, 200) }; } };\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00');\nconst bare = s => String(s || '').replace(/^\\[[^\\]]*\\]\\s*/, '').trim().toLowerCase();\n//                    metric waste: 일일 마감 폐기 기록(daily_close.waste — TOOL-105 F-023)의 수량 · 원가\n// 판매가 없는 날은 0 으로 채운다(판매 기록이 없다는 뜻 — 조회 실패와 다르다). 조회 실패는 status error\nconst p = $('요청 준비').first().json; const f = $('상품 조건').first().json; const s = $('집계 본문').first().json;\nconst out = { tool: 'get_sales', query: p.query, metric: p.metric, as_of: p.as_of, period: p.period, range_note: p.range_note };\nif (!p.ok) return [{ json: { ...out, status: 'invalid_args', errors: p.errors } }];\nif (!f.cats_ok || !s.read_ok) return [{ json: { ...out, status: 'error', error: f.cats_error || s.read_error } }];\nif (s.status !== 'ok') return [{ json: { ...out, status: s.status, candidates: s.candidates } }];\nout.target = s.label;\nconst r2 = n => Math.round(n * 100) / 100;\nconst dates = []; for (let t = Date.parse(p.period.from); t <= Date.parse(p.period.to); t += 86400e3) dates.push(new Date(t).toISOString().slice(0, 10));\nconst WD = ['일', '월', '화', '수', '목', '금', '토'];\nlet byDay;\nif (p.metric === 'sales') {\n  const cur = parse($('판매 집계').first().json || {}); const prev = parse($('이전 기간 집계').first().json || {});\n  if (!cur.ok) return [{ json: { ...out, status: 'error', error: `판매 집계 실패: ${cur.error}` } }];\n  // 묶음 키는 그날 시작 시각(UTC, 예: '2026-11-24 15:00:00' = KST 11-25 0시)으로 온다 — KST 날짜로 바꾼다(2026-12-03 실측: 그대로 자르면 하루씩 밀림)\n  const key = g => { const v = String(Array.isArray(g['date:day']) ? g['date:day'][0] : g['date:day']); return v.length > 10 ? new Date(Date.parse(v.replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(0, 10) : v.slice(0, 10); };\n  // 모의 판매(2026-12-03) — 그 기간 날짜는 Odoo 집계를 버리고 모의 판매 값으로(TOOL-101 과 같은 규칙). 그 기간의 판매 없는 날은 기록된 0\n  const mk = (() => { let j; try { j = $('모의 판매 집계').first().json; } catch (e) { return null; } if (!String(($('집계 본문').first().json || {}).codes || '')) return null; return j && j.mock && !j.error ? j.mock : null; })();   // 코드 없는 상품은 Odoo 판매 그대로\n  const inMock = d => !!mk && d >= mk.from && d <= mk.to;\n  const mockDay = new Map(mk ? (mk.days || []).map(x => [x.d, { qty: Number(x.qty) || 0, amount: Number(x.amount) || 0 }]) : []);\n  const merge = rows => { const mm = new Map(); for (const g of rows) { const d = key(g); if (!inMock(d)) mm.set(d, { qty: Number(g['product_qty:sum']) || 0, amount: Number(g['price_total:sum']) || 0 }); }\n    for (const [d, v] of mockDay) mm.set(d, v); return mm; };\n  const m = merge(cur.rows);\n  byDay = dates.map(d => ({ date: d, weekday: WD[new Date(d + 'T00:00:00Z').getUTCDay()], qty: r2((m.get(d) || {}).qty || 0), amount: Math.round((m.get(d) || {}).amount || 0) }));\n  const sumIn = (mm, a, b) => { let qty = 0, amount = 0; for (const [d, v] of mm) if (d >= a && d <= b) { qty += v.qty; amount += v.amount; } return { qty: r2(qty), amount: Math.round(amount) }; };\n  out.total = sumIn(m, p.period.from, p.period.to);\n  const ov = (a, b) => mk && a <= mk.to && b >= mk.from;\n  if (ov(p.period.from, p.period.to) || (p.prev.in_range && ov(p.prev.from, p.prev.to)))\n    out.data_note = `${mk.from} ~ ${mk.to} 판매는 팀 모의 POS 판매(검증용 데이터 — ${mk.source})로 집계했습니다. 그 밖의 날짜는 Odoo POS 판매입니다.`;\n  if (p.prev.in_range && prev.ok) { const pt = sumIn(merge(prev.rows), p.prev.from, p.prev.to); const pct = (a, b) => b ? Math.round((a - b) / b * 1000) / 10 : null;\n    out.previous = { ...p.prev, ...pt, qty_change_pct: pct(out.total.qty, pt.qty), amount_change_pct: pct(out.total.amount, pt.amount) }; }\n  else out.previous = { ...p.prev, note: p.prev.in_range ? `직전 기간 조회 실패: ${prev.error}` : '직전 기간이 보유 기간 밖' };\n  out.unknown_days = byDay.filter(x => !m.has(x.date) && !inMock(x.date)).length;   // 판매 기록이 없는 날 수(0 으로 채운 날)\n} else {\n  const w = ($('폐기 기록').all() || []).map(i => i.json).filter(x => x && x.close_date);\n  const idset = new Set(s.ids); const all = f.mode === 'all';\n  const m = new Map(); const recorded = new Set();\n  for (const x of w) { const d = String(x.close_date).slice(0, 10); recorded.add(d);\n    for (const l of ((x.waste || {}).lines || [])) if (all || idset.has(l.product_id)) { const a = m.get(d) || { qty: 0, cost: 0 }; a.qty += Number(l.qty) || 0; a.cost += Number(l.cost) || 0; m.set(d, a); } }\n  byDay = dates.map(d => ({ date: d, weekday: WD[new Date(d + 'T00:00:00Z').getUTCDay()], recorded: recorded.has(d), qty: r2((m.get(d) || {}).qty || 0), cost: Math.round((m.get(d) || {}).cost || 0) }));\n  out.total = { qty: r2(byDay.reduce((a, x) => a + x.qty, 0)), cost: byDay.reduce((a, x) => a + x.cost, 0) };\n  out.unrecorded_days = byDay.filter(x => !x.recorded).length;   // 마감 기록이 없는 날 — 폐기 0 이 아니라 '기록 없음'\n}\nconst wk = new Map(); for (const x of byDay) { const a = wk.get(x.weekday) || { weekday: x.weekday, days: 0, qty: 0 }; a.days++; a.qty = r2(a.qty + x.qty); wk.set(x.weekday, a); }\nout.by_weekday = p.period.days >= 7 ? WD.filter(d => wk.has(d)).map(d => ({ ...wk.get(d), avg_qty: r2(wk.get(d).qty / wk.get(d).days) })) : null;\nout.by_day = byDay.length <= 31 ? byDay : null; if (byDay.length > 31) out.by_day_note = `기간이 ${byDay.length}일이라 일별은 생략(31일 이하만)`;\nreturn [{ json: { ...out, status: 'ok' } }];\n"
+      },
+      "name": "판매 결과",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        0
+      ],
+      "id": "70020000-0000-4000-8000-000000000010"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 시작 준비: 업무 식별자만 뽑는다. 원문 메시지 · 키는 남기지 않는다(산출물 양식 6절)\nconst j = $json || {};\nconst b = (j.body && typeof j.body === 'object') ? j.body : {};\nlet ref_kind = '', ref_id = '';\nfor (const k of [\"batch_id\", \"ar_id\", \"session_id\", \"request_id\", \"close_date\", \"run_id\"]) {\n  const v = j[k] ?? b[k];\n  if (v !== undefined && v !== null && v !== '' && typeof v !== 'object') { ref_kind = k; ref_id = String(v).slice(0, 80); break; }\n}\nreturn { json: { flow: \"order\", workflow_key: \"tool_sales\", workflow_name: String($workflow.name || ''),\n  execution_id: String($execution.id), mode: \"subworkflow\" + ($execution.mode === 'test' ? ':test' : ''), ref_kind, ref_id,\n  items: $(\"판매 입력\").all().length } };"
+      },
+      "id": "log-tool_sales-sprep",
+      "name": "[LOG] 시작 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, items)\n  SELECT $1::text, '시작', 'start', $2::text, $3::text, $4::text, NULLIF($5::text, ''), 'system', NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int\n  WHERE NOT EXISTS (SELECT 1 FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작')\n  RETURNING id)\nSELECT count(*)::int AS logged FROM ins;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.workflow_name, $json.mode, $json.ref_kind, $json.ref_id, $json.items ] }}"
+        }
+      },
+      "id": "log-tool_sales-slog",
+      "name": "[LOG] 시작 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패(DB 장애)는 흐름을 멈추지 않는다 · 시작 한 줄(sql/07_exec_log.sql). 항목마다 돌지만 행은 실행당 1줄"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 입력 복원: 시작 기록(Postgres)의 출력 대신 트리거 항목을 그대로 다음 노드에 넘긴다 (항목 짝 유지)\nconst it = $(\"판매 입력\").item;\nreturn it.binary ? { json: it.json, binary: it.binary } : { json: it.json };"
+      },
+      "id": "log-tool_sales-sres",
+      "name": "[LOG] 입력 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 종료 준비: 출구 출력에서 결과 코드 · 상태 · 오류 코드만 뽑는다\nconst out = $input.all();\nconst j = (out[0] && out[0].json) || {};\nconst pick = (v, n) => (v === undefined || v === null || typeof v === 'object') ? '' : String(v).slice(0, n);\nconst SECRET_RE = new RegExp(['s' + 'k-[A-Za-z0-9_-]{8,}', 'ey' + 'JhbGci[A-Za-z0-9_.-]*', 'gh[pousr]_[A-Za-z0-9]{10,}', 'post' + 'gres(?:ql)?:[^ ]+', 'Bearer +[A-Za-z0-9._-]+', 'Bot +[A-Za-z0-9._-]{20,}'].join('|'), 'g');\nconst eo = j.error ?? (j.body && typeof j.body === 'object' ? j.body.error : undefined);   // 웹훅 응답은 body.error\nconst e = (eo && typeof eo === 'object') ? (eo.code || eo.message) : eo;\nconst result = pick(j.result ?? j.outcome ?? j.verdict ?? j.code ?? (j.ok === true ? 'ok' : j.ok === false ? 'not_ok' : ''), 60);\nreturn [{ json: { flow: \"order\", workflow_key: \"tool_sales\", actor: \"external\", execution_id: String($execution.id),\n  result, status_to: pick(j.status, 40), error_code: pick(e, 200).replace(SECRET_RE, '[가림]').slice(0, 120), items: out.length } }];"
+      },
+      "id": "log-tool_sales-eprep",
+      "name": "[LOG] 종료 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, result, status_to, error_code, items, duration_ms)\nSELECT $1::text, '종료', 'ok', $2::text, $3::text, s.workflow_name, s.mode, $4::text, s.ref_kind, s.ref_id,\n       NULLIF($5::text, ''), NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int,\n       CASE WHEN s.created_at IS NULL THEN NULL ELSE (extract(epoch FROM clock_timestamp() - s.created_at) * 1000)::int END\nFROM (SELECT 1) one\nLEFT JOIN LATERAL (SELECT * FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작' ORDER BY id LIMIT 1) s ON true\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.actor, $json.result, $json.status_to, $json.error_code, $json.items ] }}"
+        }
+      },
+      "id": "log-tool_sales-elog",
+      "name": "[LOG] 종료 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2420,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패는 흐름을 멈추지 않는다 · 종료 한 줄 · 처리시간(시작 기록부터 ms)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 출구 복원: 원래 출구의 출력을 그대로 돌려준다 (서브워크플로우 반환값 · 웹훅 응답 유지)\nreturn $(\"판매 결과\").all().map(it => it.binary ? { json: it.json, binary: it.binary } : { json: it.json });"
+      },
+      "id": "log-tool_sales-eres",
+      "name": "[LOG] 출구 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "판매 입력": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "요청 준비": {
+      "main": [
+        [
+          {
+            "node": "카테고리 찾기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "카테고리 찾기": {
+      "main": [
+        [
+          {
+            "node": "상품 조건",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "상품 조건": {
+      "main": [
+        [
+          {
+            "node": "상품 찾기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "상품 찾기": {
+      "main": [
+        [
+          {
+            "node": "집계 본문",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "집계 본문": {
+      "main": [
+        [
+          {
+            "node": "판매 집계",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "판매 집계": {
+      "main": [
+        [
+          {
+            "node": "이전 기간 집계",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "이전 기간 집계": {
+      "main": [
+        [
+          {
+            "node": "모의 판매 집계",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "폐기 기록": {
+      "main": [
+        [
+          {
+            "node": "판매 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "모의 판매 집계": {
+      "main": [
+        [
+          {
+            "node": "폐기 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 입력 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 입력 복원": {
+      "main": [
+        [
+          {
+            "node": "요청 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "판매 결과": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 출구 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60
+  }
+}

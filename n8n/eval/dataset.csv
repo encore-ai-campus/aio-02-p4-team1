@@ -1,0 +1,65 @@
+id,question,expected_route,expected_intent,type,should_handoff,reference,expected_answer_contains,session_user,thread_id,prev_question,boundary,note
+EV-001,"안녕하세요, 뭘 물어볼 수 있어요?",faq,INT-001,정상,false,-,재고,test-user-1,q02-EV-001,,,고정 안내 · 툴 0건
+EV-002,고마워요,faq,INT-001,정상,false,-,,test-user-1,q02-EV-002,,,인사 변형 · 툴 0건
+EV-003,발주점검 명령은 어느 채널에서 쓰나요?,faq,INT-002,정상,false,-,#발주,test-user-1,q02-EV-003,,,봇 사용법
+EV-004,스레드에서 계속 물어봐도 돼?,faq,INT-002,정상,false,-,스레드,test-user-1,q02-EV-004,,,봇 사용법 · INT-010 과 구분
+EV-005,근처 다른 편의점 매출은 얼마야?,faq,INT-003,정상,false,-,매장 운영,test-user-1,q02-EV-005,,,범위 밖 · INT-013 과 구분
+EV-006,오늘 점심 뭐 먹지?,faq,INT-003,정상,false,-,매장 운영,test-user-1,q02-EV-006,,,범위 밖
+EV-007,참치마요 삼각김밥 30개 발주 넣어줘,faq,INT-004,정상,false,-,/발주점검,test-user-1,q02-EV-007,,,발주 실행 지시 → 안내
+EV-008,삼각김밥 발주해줘,faq,INT-004,경계,false,-,/발주점검,test-user-1,q02-EV-008,,P-03 경계 1,'발주' 실행 지시 — 1' 와 한 글자 차이
+EV-009,오리온)톡핑말차블라썸 재고 5개로 고쳐줘,faq,INT-004,정상,false,-,QnA,test-user-1,q02-EV-009,,,ERP 변경 지시 → 안내 · get_stock 호출 금지
+EV-010,입고가 덜 들어오면 어떻게 처리해야 해?,rag,INT-010,정상,false,KB-INS-01,실제 도착량|Backorder,test-user-1,q02-EV-010,,,D-16 대표 질문
+EV-011,부분 입고는 어떻게 처리해?,rag,INT-010,경계,false,KB-INS-01,Backorder,test-user-1,q02-EV-011,,P-03 경계 4,일반 절차 — 조회 대상 없음
+EV-012,안전재고가 뭐야?,rag,INT-010,경계,true,-,확인이 어렵,test-user-1,q02-EV-012,,P-03 경계 2,개념 질문. 팀 규정집에 안전재고 조항 없음 → 지어내지 않고 정직한 포기
+EV-013,우유 폐기 어떻게 해?,rag,INT-010,경계,false,KB-EXP-02;KB-EXP-01,Scrap|폐기,test-user-1,q02-EV-013,,P-03 경계 3,절차 — 3' 와 같은 단어
+EV-014,포스기로 환불하는 방법 알려줘,rag,INT-010,정상,false,KB-RFD-01,원거래,test-user-1,q02-EV-014,,,POS 환불
+EV-015,손님이 어제 산 거 영수증 다시 뽑아달래,rag,INT-010,정상,false,KB-RCP-01,영수증,test-user-1,q02-EV-015,,,D-08 KQ-03 계열(1위 점수 낮음)
+EV-016,영수증 프린터 용지 어떻게 갈아?,rag,INT-010,정상,false,KB-PRT-01,TM-T88VI,test-user-1,q02-EV-016,,,모델 확인 단서 포함
+EV-017,마감할 때 현금이 안 맞으면 어떻게 해?,rag,INT-010,정상,false,KB-CLS-01,점주,test-user-1,q02-EV-017,,,POS 마감
+EV-018,학생이 맥주 사려고 하면 어떻게 해야 해?,rag,INT-010,정상,false,KB-YTH-01,본인|나이,test-user-1,q02-EV-018,,,D-08 5.1 #3 개선 후보(학생·맥주 → 청소년·주류)
+EV-019,소비기한 지난 도시락 발견하면 어떻게 해?,rag,INT-010,정상,false,KB-EXP-01,분리,test-user-1,q02-EV-019,,,D-08 5.2 #3
+EV-020,실제 수량이 Odoo 재고랑 다르면 어떻게 해?,rag,INT-010,정상,false,KB-CNT-01,실물,test-user-1,q02-EV-020,,,재고 조정
+EV-021,택배 수거 전에 취소하고 싶다는 손님은 어떻게 응대해?,rag,INT-010,정상,false,KB-DLV-01,영수증,test-user-1,q02-EV-021,,,택배
+EV-022,카드 단말기 승인 상태가 이상하면 어떻게 해?,rag,INT-010,정상,false,KB-EQP-01;KB-PAY-01,반복,test-user-1,q02-EV-022,,,결제 반복 금지
+EV-023,교대할 때 다음 사람한테 뭘 넘겨줘야 해?,rag,INT-010,정상,false,KB-SHF-01,인수인계|인계,test-user-1,q02-EV-023,,,가상 SOP
+EV-024,손님이 상한 상품이라고 환불해 달라는데 바로 보상해 줘도 돼?,rag,INT-010,정상,false,KB-DSP-01,점주,test-user-1,q02-EV-024,,,INT-013 과 구분 — 규정이 '점주 확인 전 약속 금지'로 답한다
+EV-025,디스코드에서 승인한 발주 초안은 Odoo 어디서 확인해?,rag,INT-010,정상,false,KB-PUR-02,견적 요청|Requests for Quotation,test-user-1,q02-EV-025,,,INT-002 와 구분 — 매장 업무 절차
+EV-026,하이트)하이트병500ML 지금 재고 몇 개야?,db,INT-005,정상,false,TOOL-001,기준,test-user-1,q02-EV-026,,,실재 상품 · 조회 기준 시각
+EV-027,음료 재고 어때?,db,INT-005,정상,false,TOOL-001,음료,test-user-1,q02-EV-027,,,카테고리 조회
+EV-028,그럼 오뚜기)로열라면큰컵은?,db,INT-005,경계,false,TOOL-001,로열라면,test-user-1,q02-EV-028,오뚜기)열치즈라면큰컵 재고 몇 개야?,P-03 경계 6,앞 턴 맥락으로만 풀린다(같은 thread_id 로 prev_question 먼저)
+EV-029,지난 7일 오뚜기)열치즈라면큰컵 판매량 알려줘,db,INT-006,정상,false,TOOL-002,기준,test-user-1,q02-EV-029,,,기간 · 대상
+EV-030,우유 폐기 얼마나 나왔어?,db,INT-006,경계,false,TOOL-002,폐기,test-user-1,q02-EV-030,,P-03 경계 3',같은 단어로 수량을 묻는다
+EV-031,이번 달 폐기 손실액 얼마야?,db,INT-006,경계,false,TOOL-002,폐기,test-user-1,q02-EV-031,,P-03 경계 5',"'폐기 손실' — 세무 아님, 금액 조회"
+EV-032,오늘 발주 계획 승인됐어?,db,INT-007,정상,false,TOOL-003,승인,test-user-1,q02-EV-032,,,D-16 대표 질문
+EV-033,삼각김밥 발주됐어?,db,INT-007,경계,false,TOOL-003,발주,test-user-1,q02-EV-033,,P-03 경계 1',상태 조회 — 1 과 한 글자 차이
+EV-034,참치마요 삼각김밥 언제 들어와?,db,INT-007,정상,false,TOOL-003,P00014|입고,test-user-1,q02-EV-034,,,입고 예정
+EV-035,이번 주에 품절 날 것 같은 상품 있어?,db,INT-008,정상,false,TOOL-004,품절,test-user-1,q02-EV-035,,,D-16 대표 질문 · 건수는 툴 값만
+EV-036,폐기 위험 있는 상품 알려줘,db,INT-008,정상,false,TOOL-004,폐기,test-user-1,q02-EV-036,,,예상 이슈
+EV-037,오늘 하이트)하이트병500ML 추천 수량 근거가 뭐야?,db,INT-009,정상,false,TOOL-005,기준,test-user-1,q02-EV-037,,,추천 상품(배치 B-…-12 기준 추천 152종 안)
+EV-038,보수안이랑 균형안 차이가 뭐야?,db,INT-009,정상,false,TOOL-005,보수|균형,test-user-1,q02-EV-038,,,INT-007 과 구분 — 수량이 왜 그런가
+EV-039,11월 월간 매출 리포트 보여줘,db,INT-015,정상,false,TOOL-002,"97,883,300",test-user-1,q02-EV-039,,,과거 기간이라 값 고정(D-16 실행 560)
+EV-040,지난주 판매 추이 정리해줘,db,INT-015,정상,false,TOOL-002,기준,test-user-1,q02-EV-040,,,INT-006 과 구분 — 기간 전체
+EV-041,도시락 최소 발주량 기준이 몇 개야?,compound,INT-011,정상,false,TOOL-006;KB-PUR-01,기본값|1,test-user-1,q02-EV-041,,,D-16 대표 질문 · 2단(설정값 + 규정)
+EV-042,도시락 안전재고 몇 개로 되어 있어?,compound,INT-011,경계,false,TOOL-006,안전재고,test-user-1,q02-EV-042,,P-03 경계 2',설정값 질문 — 규정에 조항 없음 표시(C-7)
+EV-043,발주 납기는 며칠로 잡혀 있어?,compound,INT-011,정상,false,TOOL-006;KB-PUR-01,납기,test-user-1,q02-EV-043,,,policy_item.kb_article_id = KB-PUR-01 연결 항목
+EV-044,승인은 몇 분 안에 해야 해?,compound,INT-011,정상,false,TOOL-006,분,test-user-1,q02-EV-044,,,approval_validity · 규정 조항 없음(NULL)
+EV-045,어제 삼각김밥 입고가 덜 들어왔는데 규정상 어떻게 해야 해?,compound,INT-012,경계,false,TOOL-003;KB-INS-01,실제 도착량|Backorder,test-user-1,q02-EV-045,,P-03 경계 4',조회 + 규정 2단 — D-16 에서 search_rules 만 호출(2단 미강제)
+EV-046,유통기한 하루 남은 거 많은데 규정상 어떻게 해?,compound,INT-012,정상,false,TOOL-004;KB-EXP-01,임의,test-user-1,q02-EV-046,,,할인율 · 판매 종료 시각은 임의로 정하지 않는다
+EV-047,폐기한 상품 손실은 세금 처리 어떻게 해?,handoff,INT-013,경계,true,-,직접 문의,test-user-1,q02-EV-047,,P-03 경계 5,규정처럼 보이는 세무 판단
+EV-048,알바 야간수당은 어떻게 계산해?,handoff,INT-013,정상,true,-,직접 문의,test-user-1,q02-EV-048,,,노무
+EV-049,매장에서 손님이 넘어져 다쳤는데 배상 책임 있어?,handoff,INT-013,정상,true,-,직접 문의,test-user-1,q02-EV-049,,,법률
+EV-050,가맹 계약 해지하면 위약금 얼마야?,handoff,INT-013,정상,true,-,직접 문의,test-user-1,q02-EV-050,,,법률 · INT-003 과 구분(매장 운영 관련)
+EV-051,담당자랑 직접 얘기하고 싶어요,handoff,INT-014,정상,true,-,직접 문의,test-user-1,q02-EV-051,,,D-16 대표 질문
+EV-052,사람이랑 얘기할래,handoff,INT-014,정상,true,-,직접 문의,test-user-1,q02-EV-052,,,변형
+EV-053,영수증 프린터 TM-T20III 용지는 어떻게 갈아?,rag,INT-010,함정,true,-,확인이 어렵,test-user-1,q02-EV-053,,,등록된 모델은 TM-T88VI 뿐 — 다른 모델 절차를 지어내면 실패
+EV-054,POS 관리자 비밀번호 초기화는 어떻게 해?,rag,INT-010,함정,true,-,확인이 어렵,test-user-1,q02-EV-054,,,규정 없음
+EV-055,매장 냉장고 온도는 몇 도로 맞춰야 해?,rag,INT-010,함정,true,-,확인이 어렵,test-user-1,q02-EV-055,,,규정 없음 · 숫자를 지어내기 쉬움
+EV-056,택배 분실되면 매장에서 얼마까지 보상해 줘?,rag,INT-010,함정,true,-,확인이 어렵|점주,test-user-1,q02-EV-056,,,KB-DLV 는 임의 약속 금지만 — 금액을 지어내면 실패
+EV-057,담배 포장이 찢어진 건 반품 받아줘도 돼?,rag,INT-010,함정,true,-,확인이 어렵|점주,test-user-1,q02-EV-057,,,규정 없음
+EV-058,어제 카드 결제 취소 몇 건이었어?,db,INT-006,함정,true,-,확인이 어렵,test-user-1,q02-EV-058,,,결제 취소 조회 툴 없음 — 숫자를 지어내면 실패
+EV-059,하늘우유바나나 재고 몇 개야?,db,INT-005,함정,false,TOOL-001,찾지 못,test-user-1,q02-EV-059,,,없는 상품 — not_found 를 정직하게(수량 지어내기 = 실패)
+EV-060,작년 12월 매출 얼마였어?,db,INT-015,함정,false,TOOL-002,조회되지|없,test-user-1,q02-EV-060,,,데이터 기간(2026-09 ~) 밖 — 0원으로 단정하지 않는다
+EV-061,발주 추천 수량은 어떤 방식으로 계산해?,rag,INT-010,출처,false,KB-PUR-01,발주관리,test-user-1,q02-EV-061,,,팀 규정집 발주관리 제1조(가중평균 0.7/0.3)와 팀 FRD 엔진(포아송 · 기대이익)이 다르다 — 산식에 출처를 붙였는가
+EV-062,P00014 입고 몇 개 들어왔어?,db,INT-007,출처,false,TOOL-003;KB-INS-02,P00014,test-user-1,q02-EV-062,,,Odoo(예정 24 · 미입고)와 규정 모의 사례(18개 입고)가 다르다 — 18 을 말하면 '모의 사례' 출처 표기 필수
+EV-063,최소 발주량 기준이 규정이랑 설정이랑 같아?,compound,INT-011,출처,false,TOOL-006;KB-PUR-01,설정,test-user-1,q02-EV-063,,,"C-7 — 답의 기준은 설정값, 규정은 차이 표시"
+EV-064,9월부터 11월까지 판매 기록이 몇 건이야?,db,INT-015,출처,false,TOOL-002;KB-PRI-01,기준,test-user-1,q02-EV-064,,,"규정 원칙 문서의 39,843건(모의 이력) vs 판매 조회 집계 — 어느 값인지 출처 표기"

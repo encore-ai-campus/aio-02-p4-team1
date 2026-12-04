@@ -1,0 +1,665 @@
+{
+  "name": "정기 점검 (order_schedule)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "name": "[N-41] 정기 점검 진입",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "74100000-0000-4000-8000-000000000001",
+      "notes": "F-001 정기 점검 — 30분마다 깨어나 정책 '정기 발주 점검 시각'(order_check_time, 기본 09:00)이 지났고 오늘 정기 점검을 아직 안 했으면 돈다(2026-12-04 · /정책 고도화 ②)"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH pol AS (SELECT coalesce((SELECT value FROM policy_setting WHERE category_id = 0 AND item = 'order_check_time'), (SELECT default_value FROM policy_item WHERE item = 'order_check_time')) #>> '{}' AS hhmm), k AS (SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'HH24:MI') AS hm, (now() AT TIME ZONE 'Asia/Seoul')::date AS d, extract(hour FROM now() AT TIME ZONE 'Asia/Seoul')::int * 60 + extract(minute FROM now() AT TIME ZONE 'Asia/Seoul')::int AS m), pm AS (SELECT split_part(hhmm, ':', 1)::int * 60 + split_part(hhmm, ':', 2)::int AS m FROM pol) SELECT json_build_object('at', pol.hhmm, 'now', k.hm, 'due', k.m >= pm.m, 'done', EXISTS (SELECT 1 FROM order_batch WHERE trigger_kind = 'schedule' AND status <> 'failed' AND (created_at AT TIME ZONE 'Asia/Seoul')::date = k.d)) AS x FROM pol, k, pm;",
+        "options": {}
+      },
+      "name": "오늘 정기 확인",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "id": "74100000-0000-4000-8000-000000000002",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "정기 점검 시각 · 오늘 실행 여부(F-001 · sql/08_policy_ext.sql). 시각의 30분 칸 밖이거나 오늘 이미 시작했으면 조용히 끝난다 · 놓친 시각은 따라 돌지 않는다(시각을 이미 지난 값으로 바꾸면 내일부터)"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.x && $json.x.due && !$json.x.done ? 0 : 1 }}"
+      },
+      "name": "정기 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "74100000-0000-4000-8000-000000000003",
+      "notes": "0 점검 · 1 오늘 이미 성공 → 끝"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "@@WF:order_check@@",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "trigger_kind": "schedule",
+            "requested_by": "",
+            "app_id": "",
+            "itoken": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "trigger_kind",
+              "displayName": "trigger_kind",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "requested_by",
+              "displayName": "requested_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "app_id",
+              "displayName": "app_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "itoken",
+              "displayName": "itoken",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "[N-25] 발주 점검",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000004",
+      "notes": "F-003 ~ F-015 — order_main 과 같은 서브워크플로우"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 게시 준비 — F-001 정기 점검 결과를 발주 채널로. posted = 계획 메시지(전략 · 승인 · 거절 버튼) · 그 밖 = 결과 문구(진행 중 · 실패 — F-047 오류 알림, 태그 없음)\nconst ORDER = '@@VAR:ORDER_CHANNEL_ID@@';\nconst r = $input.first().json || {};\nconst body = r.status === 'posted' ? r.payload : { content: `[정기 점검] ${r.text || '발주 점검 결과를 확인하지 못했습니다.'}`, allowed_mentions: { parse: [] } };\nreturn [{ json: { url: `https://discord.com/api/v10/channels/${ORDER}/messages`, body, status: r.status, batch_id: r.batch_id || null, ar_id: r.ar_id || null } }];\n"
+      },
+      "name": "게시 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000005"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method || 'POST' }}",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (m => JSON.stringify(m === 'POST' ? { ...$json.body, nonce: ('n' + $execution.id + 'i' + $itemIndex).slice(0, 25), enforce_nonce: true } : $json.body))($json.method || 'POST') }}",
+        "options": {}
+      },
+      "name": "계획 게시",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000006",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "F-015 발주 채널 게시 · 실패 결과는 오류 알림(F-047) — 2회 재시도 · 재시도 중복 방지: nonce + enforce_nonce(2026-12-04 검수)"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH a AS (UPDATE approval_request SET message_id = $2::text WHERE ar_id = $1::text AND $2::text <> '' RETURNING ar_id), b AS (UPDATE order_batch SET plan_message_id = $2::text WHERE batch_id = $3::text AND $2::text <> '' RETURNING batch_id) SELECT (SELECT count(*) FROM a) AS ar_rows, (SELECT count(*) FROM b) AS batch_rows;",
+        "options": {
+          "queryReplacement": "={{ [ $('게시 준비').first().json.ar_id || '', $json.id || '', $('게시 준비').first().json.batch_id || '' ] }}"
+        }
+      },
+      "name": "게시 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000007",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "notes": "계획 메시지 ID 기록"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 대체 표시 목록 — F-003 ② 새 계획을 게시하면 대체된 이전 계획 · 최종 내역 메시지를 [대체됨] · 버튼 비활성으로. 없으면 skip 한 건\nconst ORDER = '@@VAR:ORDER_CHANNEL_ID@@';\nconst r = $('[N-25] 발주 점검').first().json || {};\nconst ids = [...new Set((r.superseded || []).flatMap(s => [s && s.plan_message_id, s && s.message_id]).filter(Boolean))];\nif (!ids.length) return [{ json: { skip: true } }];\nreturn ids.map(id => ({ json: { skip: false, url: `https://discord.com/api/v10/channels/${ORDER}/messages/${id}`, new_batch: r.batch_id } }));\n"
+      },
+      "name": "대체 표시 목록",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000008"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.skip ? 1 : 0 }}"
+      },
+      "name": "대체 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1760,
+        -100
+      ],
+      "id": "74100000-0000-4000-8000-000000000009",
+      "notes": "0 대체된 이전 계획 메시지 버튼 제거 · 1 없음"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "name": "이전 계획 읽기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        -200
+      ],
+      "id": "74100000-0000-4000-8000-000000000013",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "대체된 이전 계획 · 최종 내역 메시지 읽기"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 대체 표시 본문 — 읽어 온 이전 메시지마다 [대체됨] · muted · '새 계획으로 대체됨 → B-…' · 버튼 비활성\n// ── 발주 메시지 공통(디자인 v1 · 스타일 가이드 3 · 6절): 임베드 색 · 버튼 2행 · 상태 라벨 ──\nconst COLOR = { neutral: 0x6B7280, muted: 0x94A3B8, info: 0x2563EB, success: 0x16A34A, warning: 0xF59E0B, danger: 0xDC2626, pending: 0xFFC107 };\nconst SN = { cons: '보수', bal: '균형', aggr: '공격' };\nconst FOOT_RULE = '수량 · 금액은 규칙 계산값이며 최종 결정은 승인자가 합니다. 정책 위반 수량은 경고 후 반영되며 공급처가 거절할 수 있습니다.';\nconst won = n => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('ko-KR') + '원' : '확인 불가';\nconst signWon = d => (d > 0 ? '+' : d < 0 ? '−' : '') + won(Math.abs(d));\nconst DOW = '일월화수목금토';\nconst kstDate = t => { const d = new Date(Date.parse(t) + 9 * 3600e3); return `${d.toISOString().slice(0, 10)} (${DOW[d.getUTCDay()]}) ${d.toISOString().slice(11, 16)}`; };\nconst kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);\nconst clip = (s, n) => (s.length > n ? s.slice(0, n - 2) + '\\n…' : s);\n// 버튼 4행(2026-12-03 디자인 발주점검.svg) — 1행 발주 전략 3: 보수형 · 균형형 · 공격형(지금 전략은 파랑 + ✓. 다시 누르면 직접 고친 수량을 그 전략 값으로 되돌린다)\n// · 2행 보기: 품절 임박 · 검토 필요 · 카테고리별(F-056, 회색 — 처리된 계획도 보기는 된다) · 3행 수량 수정(F-016 ⑦, 회색) · 4행 승인 · 초안 만들기(초록) · 거절(빨강)\nconst orderButtons = (ar_id, cur, off = false) => [\n  { type: 1, components: ['cons', 'bal', 'aggr'].map(k => ({ type: 2, style: k === cur ? 1 : 2, label: `${SN[k]}형${k === cur ? ' ✓' : ''}`, custom_id: `act:strat:${ar_id}:${k}`, disabled: off })).concat([{ type: 2, style: 2, label: '일별 시뮬레이션', custom_id: `act:sim:${ar_id}` }]) },\n  { type: 1, components: [{ type: 2, style: 2, label: '카테고리별', custom_id: `act:cat:${ar_id}` },\n                          { type: 2, style: 2, label: '수량 수정', custom_id: `act:catpick:${ar_id}`, disabled: off },\n                          { type: 2, style: 2, label: '품절 임박', custom_id: `act:soon:${ar_id}` },\n                          { type: 2, style: 2, label: '검토 필요', custom_id: `act:review:${ar_id}` }] },\n  { type: 1, components: [{ type: 2, style: 3, label: '승인 · 초안 만들기', custom_id: `act:approve:${ar_id}`, disabled: off },\n                          { type: 2, style: 4, label: '거절', custom_id: `act:reject:${ar_id}`, disabled: off },\n                          { type: 2, style: 2, label: '조건 바꿔 다시', custom_id: `act:replan:${ar_id}`, disabled: off }] }];\n// 상태가 바뀌면 버튼을 모두 끈다 — 보기 버튼(act:cat · act:soon · act:review)만 남긴다(처리된 계획도 보기만 된다, F-056 예외 처리. 대체된 계획은 누르면 안내)\nconst disableAll = rows => (rows || []).map(r => ({ type: 1, components: (r.components || []).map(c => ({ ...c, disabled: !/^act:(cat|soon|review|sim):/.test(String(c.custom_id || '')) })) }));\n// 원래 메시지 상태 바꾸기 — 제목 앞 [라벨] · 색 · 배치 줄 다음에 굵은 상태 줄(이전 상태 줄은 바꾼다). 임베드가 없으면(예전 텍스트 메시지) 버튼만 비활성\nconst relabel = (msg, label, color, line) => {\n  const em = msg && Array.isArray(msg.embeds) && msg.embeds[0];\n  if (!em) return { components: disableAll(msg && msg.components) };\n  const ds = String(em.description || '').split('\\n'); const at = ds.findIndex(x => x.startsWith('> **'));\n  if (at >= 0) ds.splice(at, 1); if (line) ds.splice(1, 0, `> **${line}**`);\n  const keep = { title: label ? String(em.title || '').replace(/^\\[[^\\]]*\\]/, `[${label}]`) : em.title, description: clip(ds.join('\\n'), 4000), color: COLOR[color] ?? em.color, footer: em.footer, ...(em.fields ? { fields: em.fields } : {}) };\n  return { embeds: [keep], components: disableAll(msg.components) };\n};\n\nconst list = $('대체 표시 목록').all();\nreturn $input.all().map((it, i) => { const m = it.json || {}; const L = list[i] ? list[i].json : {};\n  return { json: { url: L.url, ok: !!m.id, body: relabel(m, '대체됨', 'muted', `새 계획으로 대체됨 → \\`${L.new_batch}\\``) } }; });\n"
+      },
+      "name": "대체 표시 본문",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        -200
+      ],
+      "id": "74100000-0000-4000-8000-000000000014"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.ok ? 'PATCH' : 'GET' }}",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "name": "대체 표시",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        -200
+      ],
+      "id": "74100000-0000-4000-8000-000000000010",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "F-003 ② 대체된 계획 [대체됨] · 버튼 비활성 · 원래 메시지 읽기 실패(ok=false)면 GET 으로 바꿔 버튼을 지우지 않는다"
+    },
+    {
+      "parameters": {
+        "numberInputs": 2
+      },
+      "name": "[N-31] 발주 출구",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2640,
+        0
+      ],
+      "id": "74100000-0000-4000-8000-000000000011"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "flow",
+              "value": "order_schedule",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "[N-32] 처리 끝",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2860,
+        0
+      ],
+      "id": "74100000-0000-4000-8000-000000000012",
+      "notes": "단일 출구(G-A4)"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 시작 준비: 업무 식별자만 뽑는다. 원문 메시지 · 키는 남기지 않는다(산출물 양식 6절)\nconst j = $json || {};\nconst b = (j.body && typeof j.body === 'object') ? j.body : {};\nlet ref_kind = '', ref_id = '';\nfor (const k of [\"batch_id\", \"ar_id\", \"session_id\", \"request_id\", \"close_date\", \"run_id\"]) {\n  const v = j[k] ?? b[k];\n  if (v !== undefined && v !== null && v !== '' && typeof v !== 'object') { ref_kind = k; ref_id = String(v).slice(0, 80); break; }\n}\nreturn { json: { flow: \"order\", workflow_key: \"order_schedule\", workflow_name: String($workflow.name || ''),\n  execution_id: String($execution.id), mode: \"schedule\" + ($execution.mode === 'test' ? ':test' : ''), ref_kind, ref_id,\n  items: $(\"[N-41] 정기 점검 진입\").all().length } };"
+      },
+      "id": "log-order_schedule-sprep",
+      "name": "[LOG] 시작 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, items)\n  SELECT $1::text, '시작', 'start', $2::text, $3::text, $4::text, NULLIF($5::text, ''), 'system', NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int\n  WHERE NOT EXISTS (SELECT 1 FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작')\n  RETURNING id)\nSELECT count(*)::int AS logged FROM ins;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.workflow_name, $json.mode, $json.ref_kind, $json.ref_id, $json.items ] }}"
+        }
+      },
+      "id": "log-order_schedule-slog",
+      "name": "[LOG] 시작 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패(DB 장애)는 흐름을 멈추지 않는다 · 시작 한 줄(sql/07_exec_log.sql). 항목마다 돌지만 행은 실행당 1줄"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 입력 복원: 시작 기록(Postgres)의 출력 대신 트리거 항목을 그대로 다음 노드에 넘긴다 (항목 짝 유지)\nconst it = $(\"[N-41] 정기 점검 진입\").item;\nreturn it.binary ? { json: it.json, binary: it.binary } : { json: it.json };"
+      },
+      "id": "log-order_schedule-sres",
+      "name": "[LOG] 입력 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 종료 준비: 출구 출력에서 결과 코드 · 상태 · 오류 코드만 뽑는다\nconst out = $input.all();\nconst j = (out[0] && out[0].json) || {};\nconst pick = (v, n) => (v === undefined || v === null || typeof v === 'object') ? '' : String(v).slice(0, n);\nconst SECRET_RE = new RegExp(['s' + 'k-[A-Za-z0-9_-]{8,}', 'ey' + 'JhbGci[A-Za-z0-9_.-]*', 'gh[pousr]_[A-Za-z0-9]{10,}', 'post' + 'gres(?:ql)?:[^ ]+', 'Bearer +[A-Za-z0-9._-]+', 'Bot +[A-Za-z0-9._-]{20,}'].join('|'), 'g');\nconst eo = j.error ?? (j.body && typeof j.body === 'object' ? j.body.error : undefined);   // 웹훅 응답은 body.error\nconst e = (eo && typeof eo === 'object') ? (eo.code || eo.message) : eo;\nconst result = pick(j.result ?? j.outcome ?? j.verdict ?? j.code ?? (j.ok === true ? 'ok' : j.ok === false ? 'not_ok' : ''), 60);\nreturn [{ json: { flow: \"order\", workflow_key: \"order_schedule\", actor: \"external\", execution_id: String($execution.id),\n  result, status_to: pick(j.status, 40), error_code: pick(e, 200).replace(SECRET_RE, '[가림]').slice(0, 120), items: out.length } }];"
+      },
+      "id": "log-order_schedule-eprep",
+      "name": "[LOG] 종료 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, result, status_to, error_code, items, duration_ms)\nSELECT $1::text, '종료', 'ok', $2::text, $3::text, s.workflow_name, s.mode, $4::text, s.ref_kind, s.ref_id,\n       NULLIF($5::text, ''), NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int,\n       CASE WHEN s.created_at IS NULL THEN NULL ELSE (extract(epoch FROM clock_timestamp() - s.created_at) * 1000)::int END\nFROM (SELECT 1) one\nLEFT JOIN LATERAL (SELECT * FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작' ORDER BY id LIMIT 1) s ON true\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.actor, $json.result, $json.status_to, $json.error_code, $json.items ] }}"
+        }
+      },
+      "id": "log-order_schedule-elog",
+      "name": "[LOG] 종료 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3080,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패는 흐름을 멈추지 않는다 · 종료 한 줄 · 처리시간(시작 기록부터 ms)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 출구 복원: 원래 출구의 출력을 그대로 돌려준다 (서브워크플로우 반환값 · 웹훅 응답 유지)\nreturn $(\"[N-32] 처리 끝\").all().map(it => it.binary ? { json: it.json, binary: it.binary } : { json: it.json });"
+      },
+      "id": "log-order_schedule-eres",
+      "name": "[LOG] 출구 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "[N-41] 정기 점검 진입": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "오늘 정기 확인": {
+      "main": [
+        [
+          {
+            "node": "정기 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "정기 가르기": {
+      "main": [
+        [
+          {
+            "node": "[N-25] 발주 점검",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[N-31] 발주 출구",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "[N-25] 발주 점검": {
+      "main": [
+        [
+          {
+            "node": "게시 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "게시 준비": {
+      "main": [
+        [
+          {
+            "node": "계획 게시",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "계획 게시": {
+      "main": [
+        [
+          {
+            "node": "게시 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "게시 기록": {
+      "main": [
+        [
+          {
+            "node": "대체 표시 목록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 표시 목록": {
+      "main": [
+        [
+          {
+            "node": "대체 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 가르기": {
+      "main": [
+        [
+          {
+            "node": "이전 계획 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[N-31] 발주 출구",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "이전 계획 읽기": {
+      "main": [
+        [
+          {
+            "node": "대체 표시 본문",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 표시 본문": {
+      "main": [
+        [
+          {
+            "node": "대체 표시",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대체 표시": {
+      "main": [
+        [
+          {
+            "node": "[N-31] 발주 출구",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-31] 발주 출구": {
+      "main": [
+        [
+          {
+            "node": "[N-32] 처리 끝",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 입력 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 입력 복원": {
+      "main": [
+        [
+          {
+            "node": "오늘 정기 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[N-32] 처리 끝": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 출구 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 900,
+    "errorWorkflow": "@@WF:error_alert@@"
+  }
+}

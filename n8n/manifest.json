@@ -1,0 +1,424 @@
+{
+  "_comment": "워크플로우 목록. 항목 형식: {\"key\":\"chat_main\",\"name\":\"채팅 진입\",\"file\":\"workflows/src/chat_main.json\",\"role\":\"main\",\"envs\":[\"dev\",\"prod\"],\"activate\":true} — file 은 n8n/ 기준 상대경로. key 는 @@WF:<key>@@ 마커와 lock 파일의 키. role: main · agent · tool · ingest · eval · debug. envs 에 없는 환경에는 배포하지 않는다(debug · eval 은 [\"dev\"]). activate: 진입 워크플로우(채팅 · 웹훅 · 스케줄)에만 — 그것이 부르는 서브워크플로우는 deploy 가 자동으로 먼저 게시한다. 의존 순서는 마커로 자동 계산한다.",
+  "project": "pyeon",
+  "name_prefix": "[편AI점] ",
+  "session_fields": [
+    "discord_user_id",
+    "channel_id",
+    "thread_id",
+    "can_approve"
+  ],
+  "workflows": [
+    {
+      "key": "smoke_llm",
+      "name": "D-04 LLM 접속 확인",
+      "file": "workflows/src/smoke_llm.json",
+      "role": "debug",
+      "envs": [
+        "dev"
+      ],
+      "activate": true
+    },
+    {
+      "key": "error_alert",
+      "name": "오류 알림 (error_alert)",
+      "file": "workflows/src/error_alert.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "qna_core",
+      "name": "문의 처리 (qna_core)",
+      "file": "workflows/src/qna_core.json",
+      "role": "agent",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "qna_main",
+      "name": "문의 진입 (qna_main)",
+      "file": "workflows/src/qna_main.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
+    },
+    {
+      "key": "debug_router",
+      "name": "debug 라우터",
+      "file": "workflows/src/debug_router.json",
+      "role": "debug",
+      "envs": [
+        "dev"
+      ],
+      "activate": true
+    },
+    {
+      "key": "smoke_db_embed",
+      "name": "D-08 DB · 임베딩 연결 확인",
+      "file": "workflows/src/smoke_db_embed.json",
+      "role": "debug",
+      "envs": [
+        "dev"
+      ],
+      "activate": true
+    },
+    {
+      "key": "kb_ingest_article",
+      "name": "적재 — 조항 구조 (kb_ingest_article)",
+      "file": "workflows/src/kb_ingest_article.json",
+      "role": "ingest",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
+    },
+    {
+      "key": "kb_ingest_fixed",
+      "name": "적재 — 고정 길이 (kb_ingest_fixed)",
+      "file": "workflows/src/kb_ingest_fixed.json",
+      "role": "ingest",
+      "envs": [
+        "dev"
+      ],
+      "activate": true
+    },
+    {
+      "key": "kb_hitrate",
+      "name": "D-08 적중률 측정 (kb_hitrate)",
+      "file": "workflows/src/kb_hitrate.json",
+      "role": "eval",
+      "envs": [
+        "dev"
+      ],
+      "activate": true
+    },
+    {
+      "key": "kb_search",
+      "name": "규정 검색 (kb_search)",
+      "file": "workflows/src/kb_search.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_history",
+      "name": "툴 · 내 대화 이력 (tool_history)",
+      "file": "workflows/src/tool_history.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_stock",
+      "name": "툴 · 재고 조회 (tool_stock)",
+      "file": "workflows/src/tool_stock.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_sales",
+      "name": "툴 · 판매 조회 (tool_sales)",
+      "file": "workflows/src/tool_sales.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_order_status",
+      "name": "툴 · 발주 상태 조회 (tool_order_status)",
+      "file": "workflows/src/tool_order_status.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_issues",
+      "name": "툴 · 예상 이슈 조회 (tool_issues)",
+      "file": "workflows/src/tool_issues.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_evidence",
+      "name": "툴 · 상품 근거 조회 (tool_evidence)",
+      "file": "workflows/src/tool_evidence.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_daily_sim",
+      "name": "툴 · 일별 매출 · 수익 시뮬레이션 (tool_daily_sim)",
+      "file": "workflows/src/tool_daily_sim.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "smoke_odoo",
+      "name": "Odoo 연결 확인 (smoke_odoo)",
+      "file": "workflows/src/smoke_odoo.json",
+      "role": "debug",
+      "envs": [
+        "dev"
+      ],
+      "activate": true
+    },
+    {
+      "key": "smoke_weather",
+      "name": "날씨 예보 확인 (smoke_weather)",
+      "file": "workflows/src/smoke_weather.json",
+      "role": "debug",
+      "envs": [
+        "dev"
+      ],
+      "activate": true
+    },
+    {
+      "key": "tool_odoo_fetch",
+      "name": "툴 · Odoo 입력 수집 (tool_odoo_fetch)",
+      "file": "workflows/src/tool_odoo_fetch.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "order_engine",
+      "name": "툴 · 발주 엔진 (order_engine)",
+      "file": "workflows/src/order_engine.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_purchase_draft",
+      "name": "툴 · Odoo 발주 초안 (tool_purchase_draft)",
+      "file": "workflows/src/tool_purchase_draft.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_odoo_waste",
+      "name": "툴 · 일일 마감 폐기 (tool_odoo_waste)",
+      "file": "workflows/src/tool_odoo_waste.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_policy_get",
+      "name": "툴 · 정책 조회 (tool_policy_get)",
+      "file": "workflows/src/tool_policy_get.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "tool_policy_set",
+      "name": "툴 · 정책 변경 (tool_policy_set)",
+      "file": "workflows/src/tool_policy_set.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "order_check",
+      "name": "발주 점검 (order_check)",
+      "file": "workflows/src/order_check.json",
+      "role": "agent",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "order_approval",
+      "name": "승인 처리 (order_approval)",
+      "file": "workflows/src/order_approval.json",
+      "role": "agent",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "order_strategy",
+      "name": "전략 선택 (order_strategy)",
+      "file": "workflows/src/order_strategy.json",
+      "role": "agent",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "order_main",
+      "name": "발주 진입 (order_main)",
+      "file": "workflows/src/order_main.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
+    },
+    {
+      "key": "order_autocomplete",
+      "name": "발주 · 상품 자동완성 (order_autocomplete)",
+      "file": "workflows/src/order_autocomplete.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
+    },
+    {
+      "key": "order_modal",
+      "name": "발주 · 수량 수정 입력창 (order_modal)",
+      "file": "workflows/src/order_modal.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
+    },
+    {
+      "key": "order_replan",
+      "name": "발주 · 재제안 해석 (order_replan)",
+      "file": "workflows/src/order_replan.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "order_schedule",
+      "name": "정기 점검 (order_schedule)",
+      "file": "workflows/src/order_schedule.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
+    },
+    {
+      "key": "daily_report",
+      "name": "일일 보고 (daily_report)",
+      "file": "workflows/src/daily_report.json",
+      "role": "agent",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "daily_close",
+      "name": "일일 마감 (daily_close)",
+      "file": "workflows/src/daily_close.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
+    },
+    {
+      "key": "tool_food_social_trend",
+      "name": "툴 · 소셜 음식 트렌드 (tool_food_social_trend)",
+      "file": "workflows/src/tool_food_social_trend.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "periodic_report",
+      "name": "주간 · 월간 이메일 보고서 (periodic_report)",
+      "file": "workflows/src/periodic_report.json",
+      "role": "agent",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "periodic_report_schedule",
+      "name": "정기 보고 (periodic_report_schedule)",
+      "file": "workflows/src/periodic_report_schedule.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
+    }
+  ]
+}
