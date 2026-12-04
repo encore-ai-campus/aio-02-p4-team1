@@ -25,7 +25,10 @@
     "QNA_CHANNEL_ID": "",
     "ORDER_CHANNEL_ID": "",
     "ODOO_URL": "http://erpilot-team-web-1:8069",
-    "ODOO_DB": "erpilot_demo"
+    "ODOO_DB": "erpilot_demo",
+    "WEATHER_LAT": 37.4996,
+    "WEATHER_LON": 126.9277,
+    "MAX_REPLAN": 3
   },
   "credentials": {
     "llm_anthropic": {

@@ -87,6 +87,7 @@ services:
       BOT_WEBHOOK_TOKEN: ${BOT_WEBHOOK_TOKEN}
       QNA_CHANNEL_ID: ${QNA_CHANNEL_ID:-}
       ORDER_CHANNEL_ID: ${ORDER_CHANNEL_ID:-}
+      APPROVER_ROLE_IDS: ${APPROVER_ROLE_IDS:-}   # F-045 승인자 역할(쉼표). 비우면 발주 채널을 볼 수 있는 사람
       TZ: ${TIMEZONE:-Asia/Seoul}
 
 networks:

@@ -485,16 +485,151 @@
     },
     {
       "parameters": {
-        "jsCode": "// 묶음 정리 — 단일 출구. 상품별 입력 묶음 + 항목별 '있음 / 없음 / 조회 실패'(F-004 ② · batch_item.data_flags)\n// 조회 실패를 0 으로 바꾸지 않는다: 실패한 항목은 값 null · 표시 '조회 실패'. 판정(검토 필요)은 F-012 가 한다 — 여기서는 사유만 붙인다\nconst p = $('요청 준비').first().json;\nconst auth = $('인증 확인').first().json;\nconst kstDay = s => new Date(Date.parse(String(s).replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(0, 10);\nconst kstHour = s => new Date(Date.parse(String(s).replace(' ', 'T') + 'Z') + 9 * 3600e3).getUTCHours();\nconst kstTime = s => s ? new Date(Date.parse(String(s).replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00') : null;\nconst base = { tool: 'odoo_fetch_inputs', batch_id: p.batch_id, as_of: p.as_of, period: p.period, odoo_db: '@@VAR:ODOO_DB@@' };\nconst authCode = Number(auth.statusCode || 0);\nif (p.errors.length) return [{ json: { ...base, status: 'invalid_args', errors: p.errors, products: [], n8n_execution_id: $execution.id } }];\nif (authCode !== 200) {\n  // 인증 실패는 재시도하지 않고 중단 · 알림(NFR-012) — 알림은 부르는 쪽(N-25)이 F-047 로 보낸다\n  const st = (authCode === 401 || authCode === 403) ? 'auth_failed' : 'error';\n  return [{ json: { ...base, status: st, http: authCode || null, error: String(auth.error?.message || auth.data || '').slice(0, 200), products: [], n8n_execution_id: $execution.id, elapsed_ms: Date.now() - p.t0 } }];\n}\n// 노드 결과 읽기 — 재시도 3회 뒤에도 실패하면 error 를 달고 온다(onError: continueRegularOutput)\nconst read = name => {\n  let j; try { j = $(name).first().json; } catch (e) { return { ok: false, error: '실행 안 됨' }; }\n  if (!j || j.error) return { ok: false, error: String(j?.error?.message || j?.error || '응답 없음').slice(0, 200) };\n  try { const v = JSON.parse(j.data); return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String(v?.message || v?.name || '배열 아님').slice(0, 200) }; }\n  catch (e) { return { ok: false, error: '본문 해석 실패' }; }\n};\nconst R = { products: read('상품'), pos_categories: read('POS 카테고리'), sales: read('판매'), incoming: read('입고 예정'), suppliers: read('공급처 단가'), lots: read('소비기한 로트'), reorder: read('재주문 규칙'), promotions: read('행사 가격표') };\nconst calls = Object.fromEntries(Object.entries(R).map(([k, v]) => [k, v.ok ? { ok: true, rows: v.rows.length } : { ok: false, error: v.error }]));\nif (!R.products.ok) return [{ json: { ...base, status: 'error', calls, products: [], n8n_execution_id: $execution.id, elapsed_ms: Date.now() - p.t0 } }];\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst id = v => m2o(v)[0];\nconst catName = new Map(R.pos_categories.ok ? R.pos_categories.rows.map(c => [c.id, c.name]) : []);\nconst asOfDate = p.as_of.slice(0, 10);\nconst prods = R.products.rows;\nconst tmplOf = new Map();\n// 판매 — 상품별 줄 수량 · 시각 배열 → 일별 순판매(반품 차감) · 시간대(시 단위) · 반품 수량\n// 모의 판매(2026-12-03 팀 data/mock_pos_sales → pyeon DB) 가 덮는 날짜는 Odoo 판매를 버리고 모의 판매로 바꾼다 — 같은 기간 이중 집계 금지(팀 README)\n//   모의 판매는 실제 판매 시각이 갈려 F-008 시간대 판정이 자동으로 적용된다. 모의 판매 조회 실패 · 표 없음이면 Odoo 판매만 쓴다(mock_sales.status 에 남긴다)\nconst mockRead = (() => { let j; try { j = $('모의 판매').first().json; } catch (e) { return { status: '실행 안 됨' }; }\n  if (!j || j.error) return { status: '조회 실패', error: String(j?.error?.message || j?.error || '').slice(0, 200) };\n  return j.mock ? { status: '적용', ...j.mock } : { status: '겹치는 기간 없음' }; })();\nconst mockOn = mockRead.status === '적용';\nconst inMock = day => mockOn && day >= mockRead.from && day <= mockRead.to;\nconst sales = new Map();\n// 시각(hours · hour_lines)은 실제 판매 시각이 있는 원천만 센다 — 모의 판매가 적용되면 Odoo 판매 줄은 일별 수량에만 넣는다\n//   (로컬 Odoo POS 이력은 판매 시각이 12:00 하나로 찍혀 있어 섞으면 12시 비중이 부풀어 F-008 판정이 흐려진다 — 2026-12-03 실측)\nconst addLine = (pid, day, h, v, withHour = true) => {\n  let s = sales.get(pid);\n  if (!s) { s = { lines: 0, net_qty: 0, returns_qty: 0, daily: {}, daily_lines: {}, hours: {}, hour_lines: 0 }; sales.set(pid, s); }\n  if (s.mismatch) return;\n  s.daily[day] = (s.daily[day] || 0) + v; s.daily_lines[day] = (s.daily_lines[day] || 0) + 1;\n  if (withHour) { s.hours[h] = (s.hours[h] || 0) + v; s.hour_lines += 1; }\n  if (v < 0) s.returns_qty += -v; s.lines += 1; s.net_qty += v;\n};\nlet odooDropped = 0;\nif (R.sales.ok) for (const g of R.sales.rows) {\n  const pid = id(g.product_id); const q = g['product_qty:array_agg'] || []; const d = g['date:array_agg'] || [];\n  if (q.length !== d.length) { sales.set(pid, { mismatch: true }); continue; }\n  for (let i = 0; i < q.length; i++) {\n    const day = kstDay(d[i]);\n    if (inMock(day)) { odooDropped++; continue; }\n    addLine(pid, day, String(kstHour(d[i])).padStart(2, '0'), Number(q[i]) || 0, !mockOn);\n  }\n}\nconst mock_sales = { status: mockRead.status, error: mockRead.error || null, source: mockRead.source || null, from: mockRead.from || null, to: mockRead.to || null,\n                     lines: 0, qty: 0, products: 0, unmatched_codes: [], odoo_lines_replaced: odooDropped };\nif (mockOn && R.sales.ok) {\n  const codePid = new Map(R.products.rows.map(x => [x.default_code, x.id]));\n  for (const r of mockRead.rows || []) {\n    const pid = codePid.get(r.product_code);\n    if (pid === undefined) { mock_sales.unmatched_codes.push(r.product_code); continue; }\n    mock_sales.products++;\n    for (let i = 0; i < (r.q || []).length; i++) {\n      const v = Number(r.q[i]) || 0; const t = String(r.d[i]);\n      addLine(pid, t.slice(0, 10), t.slice(11, 13), v); mock_sales.lines++; mock_sales.qty += v;\n    }\n  }\n}\n// 입고 예정 — 확정 발주(purchase)의 남은 수량 + 편AI점 미확정 초안(결정 33). 기간 거르기는 엔진(F-009)이 리드타임으로 한다\n// 미확정 초안은 confirmed=false 로 표시한다. 예정일이 기준일보다 지난 미확정 초안은 세지 않는다 — 확정 안 한 채 버려진 초안일 수 있고,\n// 엔진은 지난 예정을 '오늘 입고'로 보기 때문이다. 대신 상품 notes 에 'Odoo 에서 확정하거나 취소' 안내를 붙인다\nconst incoming = new Map(); const staleDrafts = new Map(); const draftTally = { counted_lines: 0, stale_lines: 0, orders: new Set() };\nif (R.incoming.ok) for (const l of R.incoming.rows) {\n  const open = (Number(l.product_qty) || 0) - (Number(l.qty_received) || 0);\n  if (open <= 0) continue;\n  const pid = id(l.product_id);\n  const confirmed = (l.state || 'purchase') === 'purchase';\n  const row = { order: m2o(l.order_id)[1], date_planned: kstTime(l.date_planned), qty_open: open, uom_id: id(l.uom_id), confirmed };\n  if (!confirmed) {\n    draftTally.orders.add(row.order);\n    if (row.date_planned && row.date_planned.slice(0, 10) < asOfDate) {\n      draftTally.stale_lines++;\n      if (!staleDrafts.has(pid)) staleDrafts.set(pid, []);\n      staleDrafts.get(pid).push(row); continue;\n    }\n    draftTally.counted_lines++;\n  }\n  if (!incoming.has(pid)) incoming.set(pid, []);\n  incoming.get(pid).push(row);\n}\n// 공급처 · 단가 — 팀 애드온 live-inventory 와 같은 규칙: 통화 · 단위가 상품과 같고 유효 기간 안인 공급처가 정확히 1건일 때만 쓴다\nconst supp = new Map();\nif (R.suppliers.ok) for (const s of R.suppliers.rows) {\n  const tid = id(s.product_tmpl_id);\n  if (!supp.has(tid)) supp.set(tid, []);\n  supp.get(tid).push(s);\n}\nconst lots = new Map();\nif (R.lots.ok) for (const q of R.lots.rows) {\n  const pid = id(q.product_id);\n  if (!lots.has(pid)) lots.set(pid, []);\n  lots.get(pid).push({ lot: m2o(q.lot_id)[1], qty: Number(q.quantity) || 0, reserved: Number(q.reserved_quantity) || 0,\n                       expiration_date: kstTime(q.expiration_date), removal_date: kstTime(q.removal_date) });\n}\nconst reorder = new Map();\nif (R.reorder.ok) for (const o of R.reorder.rows) {\n  const pid = id(o.product_id);\n  if (!reorder.has(pid)) reorder.set(pid, []);\n  reorder.get(pid).push({ min_qty: Number(o.product_min_qty), max_qty: Number(o.product_max_qty), warehouse: m2o(o.warehouse_id)[1] });\n}\n// 행사 — 상품(변형) 지정 또는 템플릿 지정. 날짜는 KST 날짜로(Odoo 는 UTC — 끝은 KST 23:59:59 로 저장된다)\nconst promoByPid = new Map(), promoByTid = new Map();\nif (R.promotions.ok) for (const it of R.promotions.rows) {\n  const row = { pricelist: m2o(it.pricelist_id)[1], kind: it.compute_price, discount_pct: it.compute_price === 'discount' ? Number(it.price_discount) || 0 : null,\n                fixed_price: it.compute_price === 'fixed' ? Number(it.fixed_price) : null, start: it.date_start ? kstDay(it.date_start) : null, end: it.date_end ? kstDay(it.date_end) : null,\n                min_qty: Number(it.min_quantity) || 0 };\n  const [m, k] = it.product_id ? [promoByPid, id(it.product_id)] : [promoByTid, id(it.product_tmpl_id)];\n  if (!m.has(k)) m.set(k, []);\n  m.get(k).push(row);\n}\nconst F = (ok, has) => !ok ? '조회 실패' : has ? '있음' : '없음';\nconst tally = {};\nconst out = prods.map(pr => {\n  const pid = pr.id; const cats = (pr.pos_categ_ids || []).map(c => catName.get(id(c)) || null).filter(Boolean);\n  const category = cats[0] || null; const fresh = cats.includes('Fresh Food');\n  const s = sales.get(pid); const inc = incoming.get(pid) || []; const lt = lots.get(pid) || [];\n  const tid = pr.product_tmpl_id ? id(pr.product_tmpl_id) : null;\n  const sellers = (R.suppliers.ok ? (supp.get(tid) || []) : []).filter(x =>\n    (!x.product_id || id(x.product_id) === pid) && id(x.currency_id) === id(pr.currency_id) && id(x.uom_id) === id(pr.uom_id)\n    && (!x.date_start || x.date_start <= asOfDate) && (!x.date_end || x.date_end >= asOfDate));\n  const seller = sellers.length === 1 ? sellers[0] : null;\n  const supplierNote = !R.suppliers.ok ? null : sellers.length === 0 ? '유효한 공급처 없음' : sellers.length > 1 ? `유효한 공급처 ${sellers.length}건 — Odoo 에서 1건으로 정리 필요` : null;\n  const flags = {\n    product: '있음',\n    stock: F(true, true),\n    sales: F(R.sales.ok && !(s && s.mismatch), !!(s && s.lines > 0)),\n    incoming: F(R.incoming.ok, inc.length > 0),\n    supplier: F(R.suppliers.ok, !!seller),\n    unit_cost: F(R.suppliers.ok, !!seller && seller.price_discounted !== null && seller.price_discounted !== undefined),\n    expiry: F(R.lots.ok, lt.some(l => l.expiration_date) || (pr.use_expiration_date === true && Number(pr.expiration_time) > 0)),\n  };\n  for (const [k, v] of Object.entries(flags)) { tally[k] = tally[k] || { '있음': 0, '없음': 0, '조회 실패': 0 }; tally[k][v]++; }\n  const missing = ['stock', 'sales', 'unit_cost', 'supplier'].filter(k => flags[k] !== '있음');\n  const notes = [];\n  if (supplierNote) notes.push(supplierNote);\n  const drafted = inc.filter(x => x.confirmed === false);\n  if (drafted.length) notes.push(`미확정 발주 초안 ${[...new Set(drafted.map(x => x.order))].join(', ')} ${drafted.reduce((a, x) => a + x.qty_open, 0)}개를 입고 예정으로 셌다 — Odoo 에서 확정하거나, 쓰지 않으면 취소하세요`);\n  const stale = staleDrafts.get(pid) || [];\n  if (stale.length) notes.push(`예정일이 지난 미확정 초안 ${[...new Set(stale.map(x => x.order))].join(', ')} ${stale.reduce((a, x) => a + x.qty_open, 0)}개는 입고로 세지 않았다 — Odoo 에서 확정하거나 취소하세요`);\n  if (flags.expiry !== '있음') notes.push(fresh ? '소비기한 없음 — 신선 상품이라 검토 필요(F-004)' : '소비기한 미보유');\n  return {\n    product_id: pid, code: pr.default_code || null, name: pr.name, category, pos_categories: cats, pos_category_ids: (pr.pos_categ_ids || []).map(id), fresh,\n    purchase_ok: pr.purchase_ok !== false,\n    odoo_category: m2o(pr.categ_id)[1], sale_price: pr.lst_price, standard_cost: pr.standard_price, uom: m2o(pr.uom_id)[1],\n    created_at: kstTime(pr.create_date),\n    stock: { on_hand: pr.qty_available, available: pr.free_qty },\n    sales: R.sales.ok ? (s && !s.mismatch ? s : { lines: 0, net_qty: 0, returns_qty: 0, daily: {}, daily_lines: {}, hours: {}, hour_lines: 0 }) : null,\n    incoming: R.incoming.ok ? inc : null,\n    stale_drafts: R.incoming.ok ? (staleDrafts.get(pid) || []) : null,\n    supplier: R.suppliers.ok ? (seller ? { partner_id: id(seller.partner_id), name: m2o(seller.partner_id)[1], unit_cost: seller.price_discounted,\n                                          list_cost: seller.price, min_qty: seller.min_qty, lead_days: seller.delay } : null) : null,\n    expiry: R.lots.ok ? { lots: lt, product_rule: { use_expiration_date: pr.use_expiration_date, expiration_days: pr.expiration_time } } : null,\n    reorder_rules: R.reorder.ok ? (reorder.get(pid) || []) : null,\n    promotions: R.promotions.ok ? [...(promoByPid.get(pid) || []), ...(tid !== null ? (promoByTid.get(tid) || []) : [])] : null,\n    flags, missing_required: missing, notes,\n  };\n});\nconst failed = Object.values(calls).some(c => !c.ok);\nconst tot = out.reduce((a, x) => { if (x.sales) { a.lines += x.sales.lines; a.net += x.sales.net_qty; a.ret += x.sales.returns_qty; } a.inc += (x.incoming || []).length; return a; }, { lines: 0, net: 0, ret: 0, inc: 0 });\nreturn [{ json: { ...base, status: failed ? 'partial' : 'ok', calls,\n  counts: { products: out.length, sales_lines: tot.lines, sales_net_qty: tot.net, returns_qty: tot.ret, incoming_lines: tot.inc,\n            draft_incoming_lines: draftTally.counted_lines, stale_draft_lines: draftTally.stale_lines, draft_orders: [...draftTally.orders],\n            missing_required: out.filter(x => x.missing_required.length).length },\n  flags_summary: tally, mock_sales, products: out, n8n_execution_id: $execution.id, elapsed_ms: Date.now() - p.t0 } }];"
+        "jsCode": "// 묶음 정리 — 단일 출구. 상품별 입력 묶음 + 항목별 '있음 / 없음 / 조회 실패'(F-004 ② · batch_item.data_flags)\n// 조회 실패를 0 으로 바꾸지 않는다: 실패한 항목은 값 null · 표시 '조회 실패'. 판정(검토 필요)은 F-012 가 한다 — 여기서는 사유만 붙인다\nconst p = $('요청 준비').first().json;\nconst auth = $('인증 확인').first().json;\nconst kstDay = s => new Date(Date.parse(String(s).replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(0, 10);\nconst kstHour = s => new Date(Date.parse(String(s).replace(' ', 'T') + 'Z') + 9 * 3600e3).getUTCHours();\nconst kstTime = s => s ? new Date(Date.parse(String(s).replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00') : null;\nconst base = { tool: 'odoo_fetch_inputs', batch_id: p.batch_id, as_of: p.as_of, period: p.period, odoo_db: '@@VAR:ODOO_DB@@' };\nconst authCode = Number(auth.statusCode || 0);\nif (p.errors.length) return [{ json: { ...base, status: 'invalid_args', errors: p.errors, products: [], n8n_execution_id: $execution.id } }];\nif (authCode !== 200) {\n  // 인증 실패는 재시도하지 않고 중단 · 알림(NFR-012) — 알림은 부르는 쪽(N-25)이 F-047 로 보낸다\n  const st = (authCode === 401 || authCode === 403) ? 'auth_failed' : 'error';\n  return [{ json: { ...base, status: st, http: authCode || null, error: String(auth.error?.message || auth.data || '').slice(0, 200), products: [], n8n_execution_id: $execution.id, elapsed_ms: Date.now() - p.t0 } }];\n}\n// 노드 결과 읽기 — 재시도 3회 뒤에도 실패하면 error 를 달고 온다(onError: continueRegularOutput)\nconst read = name => {\n  let j; try { j = $(name).first().json; } catch (e) { return { ok: false, error: '실행 안 됨' }; }\n  if (!j || j.error) return { ok: false, error: String(j?.error?.message || j?.error || '응답 없음').slice(0, 200) };\n  try { const v = JSON.parse(j.data); return Array.isArray(v) ? { ok: true, rows: v } : { ok: false, error: String(v?.message || v?.name || '배열 아님').slice(0, 200) }; }\n  catch (e) { return { ok: false, error: '본문 해석 실패' }; }\n};\nconst R = { products: read('상품'), pos_categories: read('POS 카테고리'), sales: read('판매'), incoming: read('입고 예정'), suppliers: read('공급처 단가'), lots: read('소비기한 로트'), reorder: read('재주문 규칙'), promotions: read('행사 가격표') };\nconst calls = Object.fromEntries(Object.entries(R).map(([k, v]) => [k, v.ok ? { ok: true, rows: v.rows.length } : { ok: false, error: v.error }]));\nif (!R.products.ok) return [{ json: { ...base, status: 'error', calls, products: [], n8n_execution_id: $execution.id, elapsed_ms: Date.now() - p.t0 } }];\nconst m2o = v => Array.isArray(v) ? v : (v && typeof v === 'object' && 'id' in v ? [v.id, v.display_name] : [v, null]);\nconst id = v => m2o(v)[0];\nconst catName = new Map(R.pos_categories.ok ? R.pos_categories.rows.map(c => [c.id, c.name]) : []);\nconst asOfDate = p.as_of.slice(0, 10);\nconst prods = R.products.rows;\nconst tmplOf = new Map();\n// 판매 — 상품별 줄 수량 · 시각 배열 → 일별 순판매(반품 차감) · 시간대(시 단위) · 반품 수량\n// 모의 판매(2026-12-03 팀 data/mock_pos_sales → pyeon DB) 가 덮는 날짜는 Odoo 판매를 버리고 모의 판매로 바꾼다 — 같은 기간 이중 집계 금지(팀 README)\n//   모의 판매는 실제 판매 시각이 갈려 F-008 시간대 판정이 자동으로 적용된다. 모의 판매 조회 실패 · 표 없음이면 Odoo 판매만 쓴다(mock_sales.status 에 남긴다)\nconst mockRead = (() => { let j; try { j = $('모의 판매').first().json; } catch (e) { return { status: '실행 안 됨' }; }\n  if (!j || j.error) return { status: '조회 실패', error: String(j?.error?.message || j?.error || '').slice(0, 200) };\n  return j.mock ? { status: '적용', ...j.mock } : { status: '겹치는 기간 없음' }; })();\nconst mockOn = mockRead.status === '적용';\nconst inMock = day => mockOn && day >= mockRead.from && day <= mockRead.to;\nconst sales = new Map();\n// 시각(hours · hour_lines)은 실제 판매 시각이 있는 원천만 센다 — 모의 판매가 적용되면 Odoo 판매 줄은 일별 수량에만 넣는다\n//   (로컬 Odoo POS 이력은 판매 시각이 12:00 하나로 찍혀 있어 섞으면 12시 비중이 부풀어 F-008 판정이 흐려진다 — 2026-12-03 실측)\nconst addLine = (pid, day, h, v, withHour = true) => {\n  let s = sales.get(pid);\n  if (!s) { s = { lines: 0, net_qty: 0, returns_qty: 0, daily: {}, daily_lines: {}, hours: {}, hour_lines: 0 }; sales.set(pid, s); }\n  if (s.mismatch) return;\n  s.daily[day] = (s.daily[day] || 0) + v; s.daily_lines[day] = (s.daily_lines[day] || 0) + 1;\n  if (withHour) { s.hours[h] = (s.hours[h] || 0) + v; s.hour_lines += 1; }\n  if (v < 0) s.returns_qty += -v; s.lines += 1; s.net_qty += v;\n};\nlet odooDropped = 0;\nif (R.sales.ok) for (const g of R.sales.rows) {\n  const pid = id(g.product_id); const q = g['product_qty:array_agg'] || []; const d = g['date:array_agg'] || [];\n  if (q.length !== d.length) { sales.set(pid, { mismatch: true }); continue; }\n  for (let i = 0; i < q.length; i++) {\n    const day = kstDay(d[i]);\n    if (inMock(day)) { odooDropped++; continue; }\n    addLine(pid, day, String(kstHour(d[i])).padStart(2, '0'), Number(q[i]) || 0, !mockOn);\n  }\n}\nconst mock_sales = { status: mockRead.status, error: mockRead.error || null, source: mockRead.source || null, from: mockRead.from || null, to: mockRead.to || null,\n                     lines: 0, qty: 0, products: 0, unmatched_codes: [], odoo_lines_replaced: odooDropped };\nif (mockOn && R.sales.ok) {\n  const codePid = new Map(R.products.rows.map(x => [x.default_code, x.id]));\n  for (const r of mockRead.rows || []) {\n    const pid = codePid.get(r.product_code);\n    if (pid === undefined) { mock_sales.unmatched_codes.push(r.product_code); continue; }\n    mock_sales.products++;\n    for (let i = 0; i < (r.q || []).length; i++) {\n      const v = Number(r.q[i]) || 0; const t = String(r.d[i]);\n      addLine(pid, t.slice(0, 10), t.slice(11, 13), v); mock_sales.lines++; mock_sales.qty += v;\n    }\n  }\n}\n// 입고 예정 — 확정 발주(purchase)의 남은 수량 + 편AI점 미확정 초안(결정 33). 기간 거르기는 엔진(F-009)이 리드타임으로 한다\n// 미확정 초안은 confirmed=false 로 표시한다. 예정일이 기준일보다 지난 미확정 초안은 세지 않는다 — 확정 안 한 채 버려진 초안일 수 있고,\n// 엔진은 지난 예정을 '오늘 입고'로 보기 때문이다. 대신 상품 notes 에 'Odoo 에서 확정하거나 취소' 안내를 붙인다\nconst incoming = new Map(); const staleDrafts = new Map(); const draftTally = { counted_lines: 0, stale_lines: 0, orders: new Set() };\nif (R.incoming.ok) for (const l of R.incoming.rows) {\n  const open = (Number(l.product_qty) || 0) - (Number(l.qty_received) || 0);\n  if (open <= 0) continue;\n  const pid = id(l.product_id);\n  const confirmed = (l.state || 'purchase') === 'purchase';\n  const row = { order: m2o(l.order_id)[1], date_planned: kstTime(l.date_planned), qty_open: open, uom_id: id(l.uom_id), confirmed };\n  if (!confirmed) {\n    draftTally.orders.add(row.order);\n    if (row.date_planned && row.date_planned.slice(0, 10) < asOfDate) {\n      draftTally.stale_lines++;\n      if (!staleDrafts.has(pid)) staleDrafts.set(pid, []);\n      staleDrafts.get(pid).push(row); continue;\n    }\n    draftTally.counted_lines++;\n  }\n  if (!incoming.has(pid)) incoming.set(pid, []);\n  incoming.get(pid).push(row);\n}\n// 공급처 · 단가 — 팀 애드온 live-inventory 와 같은 규칙: 통화 · 단위가 상품과 같고 유효 기간 안인 공급처가 정확히 1건일 때만 쓴다\nconst supp = new Map();\nif (R.suppliers.ok) for (const s of R.suppliers.rows) {\n  const tid = id(s.product_tmpl_id);\n  if (!supp.has(tid)) supp.set(tid, []);\n  supp.get(tid).push(s);\n}\nconst lots = new Map();\nif (R.lots.ok) for (const q of R.lots.rows) {\n  const pid = id(q.product_id);\n  if (!lots.has(pid)) lots.set(pid, []);\n  lots.get(pid).push({ lot: m2o(q.lot_id)[1], qty: Number(q.quantity) || 0, reserved: Number(q.reserved_quantity) || 0,\n                       expiration_date: kstTime(q.expiration_date), removal_date: kstTime(q.removal_date) });\n}\nconst reorder = new Map();\nif (R.reorder.ok) for (const o of R.reorder.rows) {\n  const pid = id(o.product_id);\n  if (!reorder.has(pid)) reorder.set(pid, []);\n  reorder.get(pid).push({ min_qty: Number(o.product_min_qty), max_qty: Number(o.product_max_qty), warehouse: m2o(o.warehouse_id)[1] });\n}\n// 행사 — 상품(변형) 지정 또는 템플릿 지정. 날짜는 KST 날짜로(Odoo 는 UTC — 끝은 KST 23:59:59 로 저장된다)\nconst promoByPid = new Map(), promoByTid = new Map();\nif (R.promotions.ok) for (const it of R.promotions.rows) {\n  const row = { pricelist: m2o(it.pricelist_id)[1], kind: it.compute_price, discount_pct: it.compute_price === 'discount' ? Number(it.price_discount) || 0 : null,\n                fixed_price: it.compute_price === 'fixed' ? Number(it.fixed_price) : null, start: it.date_start ? kstDay(it.date_start) : null, end: it.date_end ? kstDay(it.date_end) : null,\n                min_qty: Number(it.min_quantity) || 0 };\n  const [m, k] = it.product_id ? [promoByPid, id(it.product_id)] : [promoByTid, id(it.product_tmpl_id)];\n  if (!m.has(k)) m.set(k, []);\n  m.get(k).push(row);\n}\nconst F = (ok, has) => !ok ? '조회 실패' : has ? '있음' : '없음';\nconst tally = {};\nconst out = prods.map(pr => {\n  const pid = pr.id; const cats = (pr.pos_categ_ids || []).map(c => catName.get(id(c)) || null).filter(Boolean);\n  const category = cats[0] || null; const fresh = cats.includes('Fresh Food');\n  const s = sales.get(pid); const inc = incoming.get(pid) || []; const lt = lots.get(pid) || [];\n  const tid = pr.product_tmpl_id ? id(pr.product_tmpl_id) : null;\n  const sellers = (R.suppliers.ok ? (supp.get(tid) || []) : []).filter(x =>\n    (!x.product_id || id(x.product_id) === pid) && id(x.currency_id) === id(pr.currency_id) && id(x.uom_id) === id(pr.uom_id)\n    && (!x.date_start || x.date_start <= asOfDate) && (!x.date_end || x.date_end >= asOfDate));\n  const seller = sellers.length === 1 ? sellers[0] : null;\n  const supplierNote = !R.suppliers.ok ? null : sellers.length === 0 ? '유효한 공급처 없음' : sellers.length > 1 ? `유효한 공급처 ${sellers.length}건 — Odoo 에서 1건으로 정리 필요` : null;\n  const flags = {\n    product: '있음',\n    stock: F(true, true),\n    sales: F(R.sales.ok && !(s && s.mismatch), !!(s && s.lines > 0)),\n    incoming: F(R.incoming.ok, inc.length > 0),\n    supplier: F(R.suppliers.ok, !!seller),\n    unit_cost: F(R.suppliers.ok, !!seller && seller.price_discounted !== null && seller.price_discounted !== undefined),\n    expiry: F(R.lots.ok, lt.some(l => l.expiration_date) || (pr.use_expiration_date === true && Number(pr.expiration_time) > 0)),\n  };\n  for (const [k, v] of Object.entries(flags)) { tally[k] = tally[k] || { '있음': 0, '없음': 0, '조회 실패': 0 }; tally[k][v]++; }\n  const missing = ['stock', 'sales', 'unit_cost', 'supplier'].filter(k => flags[k] !== '있음');\n  const notes = [];\n  if (supplierNote) notes.push(supplierNote);\n  const drafted = inc.filter(x => x.confirmed === false);\n  if (drafted.length) notes.push(`미확정 발주 초안 ${[...new Set(drafted.map(x => x.order))].join(', ')} ${drafted.reduce((a, x) => a + x.qty_open, 0)}개를 입고 예정으로 셌다 — Odoo 에서 확정하거나, 쓰지 않으면 취소하세요`);\n  const stale = staleDrafts.get(pid) || [];\n  if (stale.length) notes.push(`예정일이 지난 미확정 초안 ${[...new Set(stale.map(x => x.order))].join(', ')} ${stale.reduce((a, x) => a + x.qty_open, 0)}개는 입고로 세지 않았다 — Odoo 에서 확정하거나 취소하세요`);\n  if (flags.expiry !== '있음') notes.push(fresh ? '소비기한 없음 — 신선 상품이라 검토 필요(F-004)' : '소비기한 미보유');\n  return {\n    product_id: pid, code: pr.default_code || null, name: pr.name, category, pos_categories: cats, pos_category_ids: (pr.pos_categ_ids || []).map(id), fresh,\n    purchase_ok: pr.purchase_ok !== false,\n    odoo_category: m2o(pr.categ_id)[1], sale_price: pr.lst_price, standard_cost: pr.standard_price, uom: m2o(pr.uom_id)[1],\n    created_at: kstTime(pr.create_date),\n    stock: { on_hand: pr.qty_available, available: pr.free_qty },\n    sales: R.sales.ok ? (s && !s.mismatch ? s : { lines: 0, net_qty: 0, returns_qty: 0, daily: {}, daily_lines: {}, hours: {}, hour_lines: 0 }) : null,\n    incoming: R.incoming.ok ? inc : null,\n    stale_drafts: R.incoming.ok ? (staleDrafts.get(pid) || []) : null,\n    supplier: R.suppliers.ok ? (seller ? { partner_id: id(seller.partner_id), name: m2o(seller.partner_id)[1], unit_cost: seller.price_discounted,\n                                          list_cost: seller.price, min_qty: seller.min_qty, lead_days: seller.delay } : null) : null,\n    expiry: R.lots.ok ? { lots: lt, product_rule: { use_expiration_date: pr.use_expiration_date, expiration_days: pr.expiration_time } } : null,\n    reorder_rules: R.reorder.ok ? (reorder.get(pid) || []) : null,\n    promotions: R.promotions.ok ? [...(promoByPid.get(pid) || []), ...(tid !== null ? (promoByTid.get(tid) || []) : [])] : null,\n    flags, missing_required: missing, notes,\n  };\n});\n// 날씨(F-050) — 선택 입력. 실패해도 수집 상태(partial)를 바꾸지 않는다. 기준일이 오늘(KST)이 아니면 예보를 쓰지 않는다(지난 날의 예보가 아니다)\nconst weather = (() => {\n  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);\n  const base = { source: 'Open-Meteo', location: { latitude: @@VAR:WEATHER_LAT@@, longitude: @@VAR:WEATHER_LON@@ }, fetched_at: new Date(Date.now() + 9 * 3600e3).toISOString().replace(/\\.\\d{3}Z$/, '+09:00') };\n  if (String(p.as_of).slice(0, 10) !== today) return { ...base, status: 'skipped', reason: `기준일 ${String(p.as_of).slice(0, 10)} 이 오늘이 아니다 — 예보를 쓰지 않는다` };\n  let r; try { r = $('날씨 예보').first().json || {}; } catch (e) { return { ...base, status: 'failed', reason: '실행 안 됨' }; }\n  const bd = r.body !== undefined && r.body !== '' ? r.body : r.data;\n  let j = null; try { j = typeof bd === 'string' ? JSON.parse(bd) : bd; } catch (e) { j = null; }\n  if (!j || typeof j !== 'object') return { ...base, status: 'failed', http: r.statusCode || null, reason: String(r.error?.message || '응답 해석 실패').slice(0, 200) };\n  if (j.error) return { ...base, status: 'failed', http: r.statusCode || null, reason: String(j.reason || '오류').slice(0, 200) };\n  const d = j.daily || {}; const daily = (d.time || []).map((t, i) => ({ date: t, tmax: d.temperature_2m_max?.[i] ?? null, tmin: d.temperature_2m_min?.[i] ?? null,\n    rain_mm: d.precipitation_sum?.[i] ?? null, rain_prob: d.precipitation_probability_max?.[i] ?? null, code: d.weather_code?.[i] ?? null }));\n  if (!daily.length) return { ...base, status: 'failed', reason: '예보 일수 0' };\n  return { ...base, status: 'ok', grid: { latitude: j.latitude, longitude: j.longitude }, days: daily.length, daily };\n})();\nconst failed = Object.values(calls).some(c => !c.ok);\nconst tot = out.reduce((a, x) => { if (x.sales) { a.lines += x.sales.lines; a.net += x.sales.net_qty; a.ret += x.sales.returns_qty; } a.inc += (x.incoming || []).length; return a; }, { lines: 0, net: 0, ret: 0, inc: 0 });\nreturn [{ json: { ...base, status: failed ? 'partial' : 'ok', calls,\n  counts: { products: out.length, sales_lines: tot.lines, sales_net_qty: tot.net, returns_qty: tot.ret, incoming_lines: tot.inc,\n            draft_incoming_lines: draftTally.counted_lines, stale_draft_lines: draftTally.stale_lines, draft_orders: [...draftTally.orders],\n            missing_required: out.filter(x => x.missing_required.length).length },\n  flags_summary: tally, mock_sales, weather, products: out, n8n_execution_id: $execution.id, elapsed_ms: Date.now() - p.t0 } }];"
       },
       "name": "묶음 정리",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2860,
-        0
+        3080,
+        -200
       ],
       "id": "71010000-0000-4000-8000-000000000011"
+    },
+    {
+      "parameters": {
+        "url": "https://api.open-meteo.com/v1/forecast",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ latitude: '@@VAR:WEATHER_LAT@@', longitude: '@@VAR:WEATHER_LON@@', timezone: 'Asia/Seoul', forecast_days: '16', daily: 'temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,weather_code' }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "name": "날씨 예보",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        -200
+      ],
+      "id": "71010000-0000-4000-8000-000000000015",
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "notes": "F-050 날씨 보정 입력 — Open-Meteo 일별 예보(키 없음 · CC BY 4.0). 실패해도 수집은 계속(weather.status = failed → 보정 1.0). 오류는 HTTP 400 + {error: true}"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 시작 준비: 업무 식별자만 뽑는다. 원문 메시지 · 키는 남기지 않는다(산출물 양식 6절)\nconst j = $json || {};\nconst b = (j.body && typeof j.body === 'object') ? j.body : {};\nlet ref_kind = '', ref_id = '';\nfor (const k of [\"batch_id\", \"ar_id\", \"session_id\", \"request_id\", \"close_date\", \"run_id\"]) {\n  const v = j[k] ?? b[k];\n  if (v !== undefined && v !== null && v !== '' && typeof v !== 'object') { ref_kind = k; ref_id = String(v).slice(0, 80); break; }\n}\nreturn { json: { flow: \"order\", workflow_key: \"tool_odoo_fetch\", workflow_name: String($workflow.name || ''),\n  execution_id: String($execution.id), mode: \"subworkflow\" + ($execution.mode === 'test' ? ':test' : ''), ref_kind, ref_id,\n  items: $(\"수집 입력\").all().length } };"
+      },
+      "id": "log-tool_odoo_fetch-sprep",
+      "name": "[LOG] 시작 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, items)\n  SELECT $1::text, '시작', 'start', $2::text, $3::text, $4::text, NULLIF($5::text, ''), 'system', NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int\n  WHERE NOT EXISTS (SELECT 1 FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작')\n  RETURNING id)\nSELECT count(*)::int AS logged FROM ins;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.workflow_name, $json.mode, $json.ref_kind, $json.ref_id, $json.items ] }}"
+        }
+      },
+      "id": "log-tool_odoo_fetch-slog",
+      "name": "[LOG] 시작 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패(DB 장애)는 흐름을 멈추지 않는다 · 시작 한 줄(sql/07_exec_log.sql). 항목마다 돌지만 행은 실행당 1줄"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 입력 복원: 시작 기록(Postgres)의 출력 대신 트리거 항목을 그대로 다음 노드에 넘긴다 (항목 짝 유지)\nconst it = $(\"수집 입력\").item;\nreturn it.binary ? { json: it.json, binary: it.binary } : { json: it.json };"
+      },
+      "id": "log-tool_odoo_fetch-sres",
+      "name": "[LOG] 입력 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 종료 준비: 출구 출력에서 결과 코드 · 상태 · 오류 코드만 뽑는다\nconst out = $input.all();\nconst j = (out[0] && out[0].json) || {};\nconst pick = (v, n) => (v === undefined || v === null || typeof v === 'object') ? '' : String(v).slice(0, n);\nconst SECRET_RE = new RegExp(['s' + 'k-[A-Za-z0-9_-]{8,}', 'ey' + 'JhbGci[A-Za-z0-9_.-]*', 'gh[pousr]_[A-Za-z0-9]{10,}', 'post' + 'gres(?:ql)?:[^ ]+', 'Bearer +[A-Za-z0-9._-]+', 'Bot +[A-Za-z0-9._-]{20,}'].join('|'), 'g');\nconst eo = j.error ?? (j.body && typeof j.body === 'object' ? j.body.error : undefined);   // 웹훅 응답은 body.error\nconst e = (eo && typeof eo === 'object') ? (eo.code || eo.message) : eo;\nconst result = pick(j.result ?? j.outcome ?? j.verdict ?? j.code ?? (j.ok === true ? 'ok' : j.ok === false ? 'not_ok' : ''), 60);\nreturn [{ json: { flow: \"order\", workflow_key: \"tool_odoo_fetch\", actor: \"external\", execution_id: String($execution.id),\n  result, status_to: pick(j.status, 40), error_code: pick(e, 200).replace(SECRET_RE, '[가림]').slice(0, 120), items: out.length } }];"
+      },
+      "id": "log-tool_odoo_fetch-eprep",
+      "name": "[LOG] 종료 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, result, status_to, error_code, items, duration_ms)\nSELECT $1::text, '종료', 'ok', $2::text, $3::text, s.workflow_name, s.mode, $4::text, s.ref_kind, s.ref_id,\n       NULLIF($5::text, ''), NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int,\n       CASE WHEN s.created_at IS NULL THEN NULL ELSE (extract(epoch FROM clock_timestamp() - s.created_at) * 1000)::int END\nFROM (SELECT 1) one\nLEFT JOIN LATERAL (SELECT * FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작' ORDER BY id LIMIT 1) s ON true\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.actor, $json.result, $json.status_to, $json.error_code, $json.items ] }}"
+        }
+      },
+      "id": "log-tool_odoo_fetch-elog",
+      "name": "[LOG] 종료 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3300,
+        60
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패는 흐름을 멈추지 않는다 · 종료 한 줄 · 처리시간(시작 기록부터 ms)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 출구 복원: 원래 출구의 출력을 그대로 돌려준다 (서브워크플로우 반환값 · 웹훅 응답 유지)\nreturn $(\"묶음 정리\").all().map(it => it.binary ? { json: it.json, binary: it.binary } : { json: it.json });"
+      },
+      "id": "log-tool_odoo_fetch-eres",
+      "name": "[LOG] 출구 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        60
+      ]
     }
   ],
   "connections": {
@@ -502,7 +637,7 @@
       "main": [
         [
           {
-            "node": "요청 준비",
+            "node": "[LOG] 시작 준비",
             "type": "main",
             "index": 0
           }
@@ -641,7 +776,84 @@
       "main": [
         [
           {
+            "node": "날씨 예보",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "날씨 예보": {
+      "main": [
+        [
+          {
             "node": "묶음 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 입력 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 입력 복원": {
+      "main": [
+        [
+          {
+            "node": "요청 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "묶음 정리": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 출구 복원",
             "type": "main",
             "index": 0
           }

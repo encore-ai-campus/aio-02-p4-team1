@@ -181,9 +181,30 @@
       "activate": false
     },
     {
+      "key": "tool_daily_sim",
+      "name": "툴 · 일별 매출 · 수익 시뮬레이션 (tool_daily_sim)",
+      "file": "workflows/src/tool_daily_sim.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
       "key": "smoke_odoo",
       "name": "Odoo 연결 확인 (smoke_odoo)",
       "file": "workflows/src/smoke_odoo.json",
+      "role": "debug",
+      "envs": [
+        "dev"
+      ],
+      "activate": true
+    },
+    {
+      "key": "smoke_weather",
+      "name": "날씨 예보 확인 (smoke_weather)",
+      "file": "workflows/src/smoke_weather.json",
       "role": "debug",
       "envs": [
         "dev"
@@ -321,6 +342,17 @@
         "prod"
       ],
       "activate": true
+    },
+    {
+      "key": "order_replan",
+      "name": "발주 · 재제안 해석 (order_replan)",
+      "file": "workflows/src/order_replan.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
     },
     {
       "key": "order_schedule",

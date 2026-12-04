@@ -9,7 +9,7 @@
 //   /문의 · QnA 채널 스레드의 일반 메시지 · 원문 보기 버튼(src:) -> /webhook/pyeon/qna    (API-002)
 //   /발주점검 · /근거 · /정책 · 버튼 · 선택 메뉴 · 입력창 · 계획 스레드 -> /webhook/pyeon/order (API-003, 증분 3)
 //   자동완성(/근거 상품)                    -> /webhook/pyeon/order/autocomplete (API-004, 동기 — 결과를 그대로 respond)
-//   수량 수정 입력창 열기(act:catqty · sel:catqty) -> /webhook/pyeon/order/modal (API-005, 동기 — 입력창은 첫 응답으로만 열린다)
+//   수량 수정 · 재제안 입력창 열기(act:catqty · sel:catqty · act:replan) -> /webhook/pyeon/order/modal (API-005, 동기 — 입력창은 첫 응답으로만 열린다)
 //
 // 환경변수: DISCORD_BOT_TOKEN · N8N_INTERNAL_URL(기본 http://n8n:5678) · BOT_WEBHOOK_TOKEN
 //           QNA_CHANNEL_ID · ORDER_CHANNEL_ID (스레드 메시지를 어느 웹훅으로 보낼지 — 비면 QnA 로 본다)
@@ -64,8 +64,11 @@ function baseEnvelope(src) {
 }
 
 // 승인 권한(F-045) — 발주 채널 열람 권한을 discord.js 로 계산해 봉투에 싣는다(D-10 3.3절). 확인하지 못하면 false(차단)
+// F-045 승인자 — APPROVER_ROLE_IDS(쉼표, Discord 역할 ID)가 있으면 그 역할을 가진 사람만. 비어 있으면 발주 채널을 볼 수 있는 사람(이전 동작)
+const APPROVER_ROLES = (process.env.APPROVER_ROLE_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
 function canApprove(it) {
   try {
+    if (APPROVER_ROLES.length) { const r = it.member && it.member.roles; const ids = r && r.cache ? [...r.cache.keys()] : Array.isArray(r) ? r : []; return APPROVER_ROLES.some(x => ids.includes(x)); }
     return Boolean(it.channel && it.member && it.channel.permissionsFor(it.member)?.has(PermissionFlagsBits.ViewChannel));
   } catch {
     return false;
@@ -179,7 +182,8 @@ client.on(Events.InteractionCreate, async (it) => {
     envelope.values = it.isStringSelectMenu() ? it.values.map(String) : [];
     envelope.can_approve = canApprove(it);
     envelope.interaction = { application_id: it.applicationId, token: it.token };
-    if (/^(act|sel):catqty:/.test(it.customId)) {
+    // 입력창을 여는 버튼 — 수량 수정(act|sel:catqty) · 재제안 조건(act:replan, F-053). 입력창은 첫 응답으로만 열린다
+    if (/^((act|sel):catqty:|act:replan:)/.test(it.customId)) {
       const r = await relayModal(envelope);
       try {
         if (r && r.type === 'modal' && r.modal) await it.showModal(r.modal);
@@ -198,7 +202,7 @@ client.on(Events.InteractionCreate, async (it) => {
     if (!relayOk(st)) await notifyRelayFail(it, 'followUp');
     return;
   }
-  // 입력창 제출(수량 수정) — custom_id = qty:<AR>:<category>, 입력값은 fields.qty. 메시지에서 연 입력창이면 지연 갱신, 아니면 요청자 전용 지연 응답
+  // 입력창 제출(수량 수정 qty:<AR>:<category> · 재제안 조건 rp:<AR>, F-053) — 입력값은 fields.qty. 메시지에서 연 입력창이면 지연 갱신, 아니면 요청자 전용 지연 응답
   if (it.isModalSubmit()) {
     const envelope = baseEnvelope(it);
     envelope.kind = 'modal';
@@ -223,6 +227,7 @@ client.on(Events.InteractionCreate, async (it) => {
     const envelope = baseEnvelope(it);
     envelope.kind = 'autocomplete';
     envelope.name = it.commandName;
+    envelope.sub = it.options.getSubcommand(false) ?? '';   // /정책 조회 · 변경 · 상품 · 날씨 — 변경이면 바꿀 수 있는 항목만 후보로
     envelope.options = { [f.name]: { value: String(f.value ?? ''), focused: true } };
     const choices = await relayAutocomplete(envelope);
     try { await it.respond(choices); } catch (e) { console.error(`[autocomplete] respond 실패 ${it.id}: ${e.code ?? e.name}`); }
