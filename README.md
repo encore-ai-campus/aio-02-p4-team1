@@ -1,18 +1,48 @@
+<div align="center">
+
+<img src="docs/assets/pyeonaijump-sign.gif" width="720" alt="편AI점 간판 로고 GIF">
+
 # 편AI점
 
-![편AI점 로고 · AI 편의점 운영과 ERP 자동화](docs/assets/pyeonaijump-sign.gif)
+### Discord에서 운영하고 ERP에 기록하는 AI 편의점
 
-[제품 요구사항](docs/PRD.md) · [기능 요구사항](docs/FRD.md)
+판매·재고·입고 예정 수량을 바탕으로 발주안을 만들고, 점주가 승인하면 ERP에 견적 요청 초안을 남깁니다.
 
-Odoo와 n8n으로 가상 편의점의 판매·재고·발주 업무를 자동화하는 팀 프로젝트입니다.
+![ERP Odoo](https://img.shields.io/badge/ERP-Odoo-714B67)
+![워크플로 n8n](https://img.shields.io/badge/Workflow-n8n-EA4B71)
+![운영 UI Discord](https://img.shields.io/badge/Operations-Discord-5865F2)
+![데이터 PostgreSQL](https://img.shields.io/badge/Data-PostgreSQL%20%2B%20pgvector-336791)
 
-- [PRD v1.3](docs/PRD.md)
-- [구현 순서와 현재 상태](docs/implementation.md)
-- [n8n 발주·입고 차이 점검 데모](workflows/n8n-purchase-order-demo.json)
-- [Odoo 운영 대시보드 애드온](addons/store_overview)
-- [발주 추천 계산 모듈](src/recommendation.mjs)
-- [모의 소비기한·매입 청구·행사 데이터](data/mock_operations/README.md)
-- [발주 추천용 과거 30일 모의 POS 판매 데이터](data/mock_pos_sales/2026-11-03_to_2026-12-02/README.md)
+[발주 데모](#발주-데모) · [필수 산출물](#필수-산출물) · [로컬 설정](docs/환경세팅가이드.md)
+
+</div>
+
+## 발주 데모
+
+<div align="center">
+  <img src="docs/assets/pyeonaijump-order-demo.gif" width="1000" alt="Discord에서 발주 조건을 변경하고 새 계획을 승인해 ERP 견적 요청 P00024를 생성하는 4단계 데모">
+</div>
+
+실제 검증 화면을 이어 붙인 데모입니다. 신선식품은 공격형, 음료는 보수형으로 재계산한 뒤 새 계획을 승인했습니다. Discord에 생성 완료로 표시된 **`P00024`**를 ERP에서도 **견적 요청** 상태로 확인했습니다. [재제안부터 초안 생성까지 실행 증빙](docs/필수산출물/워크플로우_실행_결과서.md#t-30-조건-변경--재제안-접수--새-발주-계획-게시)
+
+## 주요 기능
+
+| 기능 | 점주가 할 수 있는 일 |
+| --- | --- |
+| 발주 추천과 승인 | 수요·재고·입고 예정·날씨를 반영한 전략을 비교합니다. 조건을 다시 요청하거나 수량을 조정한 뒤 승인하면 ERP에 초안이 생성됩니다. |
+| 일별 시뮬레이션 | 계획대로 발주했을 때의 예상 매출, 수익, 폐기 손실과 미충족 수요를 확인합니다. |
+| 운영 문의 | Discord에서 환불·POS·폐기 절차를 질문하고 규정집 조항이 붙은 답변을 받습니다. |
+| 주·월간 보고서 | Gmail에서 한국 시간 기준 2시간대별 매출을 확인합니다. 주간 보고서에는 소셜 음식 트렌드 분석이 포함되며 Discord로 발행 알림을 받습니다. |
+
+## 필수 산출물
+
+| 문서 | 포함 내용 |
+| --- | --- |
+| [노코드 워크플로우 설계서](docs/노코드워크플로우설계서.md) | Discord·n8n·ERP 흐름, 노드 간 입출력, 분기·루프와 예외 처리 |
+| [RAG 아키텍처 설계서](docs/필수산출물/RAG_아키텍처_설계서.md) | 규정집 청킹, 임베딩·벡터 검색, 환불 질문 비교 실험 |
+| [워크플로우 실행 결과서](docs/필수산출물/워크플로우_실행_결과서.md) | T-01~T-38의 기대·실제 결과, 실패·재시험, Discord·ERP·Gmail 증빙 |
+
+[제품 요구사항](docs/PRD.md) · [기능 요구사항](docs/FRD.md) · [기능 상세 명세](docs/FSD.md) · [30일 모의 POS 판매 데이터](data/mock_pos_sales/2026-11-03_to_2026-12-02/README.md)
 
 ## 팀원용 Odoo 데이터 복원
 
@@ -58,6 +88,9 @@ n8n 워크플로와 자격 증명은 Odoo DB 밖에 있으므로 별도로 가�
 
 입고 점검 데모는 n8n에서 JSON으로 가져올 수 있습니다. 데모는 요청 본문을 계산합니다. 연동 자격 증명은 각자 실행 환경에서 설정합니다.
 
+<details>
+<summary>초기 30종 데모 재현하기</summary>
+
 ## 모의 판매 데이터로 발주 추천 실행
 
 ```powershell
@@ -83,3 +116,5 @@ node scripts/build-workflow.mjs로 가져오기 JSON을 다시 만들 수 있습
 ### POS 과거 판매 이력
 
 아래 시드 스크립트는 초기 30종 데모를 재현합니다. 팀 공유 복원본은 TCV 품목 코드의 720종을 사용합니다. scripts/seed_pos_history.py는 편의점 데모 DB에서 기존 6개 상품을 제자리에서 연결하고 나머지 상품을 추가합니다. 완료된 과거 판매와 반품을 날짜별 POS 이력으로 가져오며, 현재 재고나 회계에 과거 거래를 다시 반영하지 않습니다. 기존 결제 거래는 별도 POS에 보관합니다. n8n 발주 추천은 ERPilot 편의점의 완료·결제·청구된 Odoo POS 주문 라인을 직접 조회합니다. 반품은 수량에서 차감하며, 한국 시간 기준 직전 3개 완료 월을 집계하고 최근 2개 월로 예측합니다. 모의 스냅샷은 품목 및 발주 단위 설정에만 사용합니다. POS 주문만으로 품절 여부는 판정하지 않습니다.
+
+</details>
