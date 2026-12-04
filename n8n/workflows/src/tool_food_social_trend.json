@@ -1,31 +1,19 @@
 {
-  "name": "[편AI점] 툴 · 소셜 음식 트렌드 (tool_food_social_trend)",
+  "name": "툴 · 소셜 음식 트렌드 (tool_food_social_trend)",
   "nodes": [
-    {
-      "parameters": {},
-      "id": "social-food-1",
-      "name": "수동 테스트",
-      "type": "n8n-nodes-base.manualTrigger",
-      "typeVersion": 1,
-      "position": [0, 0]
-    },
-    {
-      "parameters": {
-        "jsCode": "return [{json:{start:'',last:'',top_json:'[]'}}];"
-      },
-      "id": "social-food-2",
-      "name": "테스트 입력",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [220, 0]
-    },
     {
       "parameters": {
         "workflowInputs": {
           "values": [
-            {"name": "start"},
-            {"name": "last"},
-            {"name": "top_json"}
+            {
+              "name": "start"
+            },
+            {
+              "name": "last"
+            },
+            {
+              "name": "top_json"
+            }
           ]
         }
       },
@@ -33,17 +21,23 @@
       "name": "보고서에서 호출",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.1,
-      "position": [220, 200]
+      "position": [
+        220,
+        200
+      ]
     },
     {
       "parameters": {
-        "jsCode": "const j=$input.first().json||{};\nconst cfg={queries:['요즘 유행 디저트','SNS 핫한 음식','인스타 디저트 후기','줄서는 디저트 후기','편의점 품절 간식'],maxPosts:60,model:'gpt-5.4-mini',minAuthors:2,minGroups:2,minCurrent:5,minPrevious:2,minGrowth:10,minRisingDays:3,maxSpikeShare:0.45,maxRecommendations:3};\nconst iso=d=>d.toISOString().slice(0,10),parse=s=>{if(typeof s!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(s))throw Error('날짜는 YYYY-MM-DD');const d=new Date(s+'T00:00:00Z');if(!Number.isFinite(+d)||iso(d)!==s)throw Error('실제 날짜를 입력하세요.');return d;};\nconst yesterday=new Date(+parse(iso(new Date(Date.now()+32400000)))-86400000);\nlet s,e;if(j.start||j.last){if(!j.start||!j.last)throw Error('start와 last를 함께 전달하세요.');s=parse(j.start);e=parse(j.last);}else{e=yesterday;s=new Date(+e-6*86400000);}\nif((e-s)/86400000!==6||e>yesterday)throw Error('어제 이전에 종료된 7일 기간이어야 합니다.');\nconst previous=iso(new Date(+s-604800000));if(previous<'2016-01-01')throw Error('비교 기간 오류');\nlet store=j.top_json||[];if(typeof store==='string')store=JSON.parse(store);if(!Array.isArray(store))throw Error('top_json은 배열이어야 합니다.');\nreturn [{json:{start:iso(s),last:iso(e),previous_start:previous,cfg,store:store.slice(0,50)}}];"
+        "jsCode": "const j=$input.first().json||{};\nconst cfg={queries:['요즘 유행 디저트','SNS 핫한 음식','인스타 디저트 후기','줄서는 디저트 후기','편의점 품절 간식'],maxPosts:60,model:'@@VAR:TREND_MODEL@@',minAuthors:2,minGroups:2,maxRecommendations:3};\nconst iso=d=>d.toISOString().slice(0,10),parse=s=>{if(typeof s!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(s))throw Error('날짜는 YYYY-MM-DD');const d=new Date(s+'T00:00:00Z');if(!Number.isFinite(+d)||iso(d)!==s)throw Error('실제 날짜를 입력하세요.');return d;};\nconst yesterday=new Date(+parse(iso(new Date(Date.now()+32400000)))-86400000);\nlet s,e;if(j.start||j.last){if(!j.start||!j.last)throw Error('start와 last를 함께 전달하세요.');s=parse(j.start);e=parse(j.last);}else{e=yesterday;s=new Date(+e-6*86400000);}\nif((e-s)/86400000!==6||e>yesterday)throw Error('어제 이전에 종료된 7일 기간이어야 합니다.');\nconst previous=iso(new Date(+s-604800000));if(previous<'2016-01-01')throw Error('비교 기간 오류');\nlet store=j.top_json||[];if(typeof store==='string')store=JSON.parse(store);if(!Array.isArray(store))throw Error('top_json은 배열이어야 합니다.');\nreturn [{json:{start:iso(s),last:iso(e),previous_start:previous,cfg,store:store.slice(0,50)}}];"
       },
       "id": "social-food-4",
       "name": "기간 설정",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [440, 100]
+      "position": [
+        440,
+        100
+      ]
     },
     {
       "parameters": {
@@ -53,7 +47,10 @@
       "name": "블로그 검색 요청",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [660, 100]
+      "position": [
+        660,
+        100
+      ]
     },
     {
       "parameters": {
@@ -64,11 +61,26 @@
         "sendQuery": true,
         "queryParameters": {
           "parameters": [
-            {"name": "query", "value": "={{ $json.query }}"},
-            {"name": "display", "value": "100"},
-            {"name": "start", "value": "1"},
-            {"name": "sort", "value": "date"},
-            {"name": "format", "value": "json"}
+            {
+              "name": "query",
+              "value": "={{ $json.query }}"
+            },
+            {
+              "name": "display",
+              "value": "100"
+            },
+            {
+              "name": "start",
+              "value": "1"
+            },
+            {
+              "name": "sort",
+              "value": "date"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            }
           ]
         },
         "options": {
@@ -86,19 +98,28 @@
       "name": "블로그 조회",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [880, 100],
+      "position": [
+        880,
+        100
+      ],
       "onError": "continueRegularOutput",
-      "notes": "블로그 검색 권한이 있는 NAVER API HUB Custom Auth credential을 선택하세요."
+      "notes": "블로그 검색 권한이 있는 NAVER API HUB Custom Auth credential을 선택하세요.",
+      "credentials": {
+        "httpCustomAuth": "@@CRED:naver_api@@"
+      }
     },
     {
       "parameters": {
-        "jsCode": "const p=$('기간 설정').first().json;\nconst clean=s=>String(s||'').replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&quot;/g,'\"').replace(/&#39;|&apos;/g,\"'\").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\\s+/g,' ').trim();\nconst key=s=>clean(s).toLowerCase().replace(/[^\\p{L}\\p{N}]/gu,'');\nconst sim=(a,b)=>{const grams=s=>new Set(Array.from({length:Math.max(0,s.length-2)},(_,i)=>s.slice(i,i+3))),x=grams(a),y=grams(b);if(!x.size||!y.size)return a===b;let n=0;for(const g of x)if(y.has(g))n++;return 2*n/(x.size+y.size);};\nconst author=r=>{let s=String(r.bloggerlink||'').trim().toLowerCase().replace(/^https?:\\/\\//,'').replace(/^m\\./,'').replace(/^www\\./,'').replace(/\\/$/,'');if(s.startsWith('blog.naver.com/')){const id=s.split('/')[1]?.split('?')[0];if(id&&!/^(postview|prologue)/i.test(id))return 'naver:'+id;}if(s&&!s.includes('blog.naver.com'))return s;const id=String(r.link||'').match(/(?:m\\.)?blog\\.naver\\.com\\/([^/?]+)\\/\\d+/i)?.[1]||String(r.link||'').match(/[?&]blogId=([^&#]+)/i)?.[1];return id?'naver:'+id.toLowerCase():'';};\nconst posts=[];let ok=0,capped=0,fetched=0;\nfor(const item of $input.all()){const raw=item.json;let b=raw.body??raw;if(typeof b==='string'){try{b=JSON.parse(b);}catch{continue;}}if(raw.error||Number(raw.statusCode||200)>=400||!Array.isArray(b?.items))continue;ok++;if(b.items.length===100)capped++;\n for(const r of b.items){fetched++;const d=String(r.postdate||'');if(!/^\\d{8}$/.test(d))continue;const date=d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8);const dt=new Date(date+'T00:00:00Z');if(!Number.isFinite(+dt)||dt.toISOString().slice(0,10)!==date||date<p.previous_start||date>p.last)continue;\n const url=String(r.link||'');if(!/^https?:\\/\\/[^\\s]+$/i.test(url))continue;const title=clean(r.title).slice(0,200),description=clean(r.description).slice(0,350);if(!title)continue;\n posts.push({title,description,url,date,author:author(r),ad_hint:/협찬|원고료|제공받|체험단|유료광고|소정의\\s*수수료/.test(title+' '+description),fingerprint:key(title+' '+description)});\n }}\nposts.sort((a,b)=>b.date.localeCompare(a.date));\nconst seen=new Set(),groups=[];\nfor(const post of posts){if(seen.has(post.url))continue;seen.add(post.url);const duplicate=groups.some(g=>(post.author&&g.author===post.author&&sim(g.fingerprint,post.fingerprint)>=0.85)||(post.description.length>=80&&g.description.length>=80&&sim(g.fingerprint,post.fingerprint)>=0.94));if(!duplicate)groups.push(post);}\nconst all=groups.map((p,i)=>({...p,id:'B'+String(i+1).padStart(3,'0')}));\nconst authors=new Map(),selected=[];\nfor(const post of all.filter(a=>a.date>=p.start)){const k=post.author||post.url;if((authors.get(k)||0)>=2)continue;selected.push(post);authors.set(k,(authors.get(k)||0)+1);if(selected.length>=p.cfg.maxPosts)break;}\nreturn [{json:{...p,all_posts:all,selected,has_posts:!!selected.length,coverage:{blog_queries:p.cfg.queries.length,failed_blog_queries:Math.max(0,p.cfg.queries.length-ok),capped_blog_queries:capped,fetched_blog_rows:fetched,period_blog_groups:all.filter(a=>a.date>=p.start).length,ai_blog_groups:selected.length}}}];"
+        "jsCode": "const p=$('기간 설정').first().json;\nconst clean=s=>String(s||'').replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&quot;/g,'\"').replace(/&#39;|&apos;/g,\"'\").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\\s+/g,' ').trim();\nconst key=s=>clean(s).toLowerCase().replace(/[^\\p{L}\\p{N}]/gu,'');\nconst sim=(a,b)=>{const grams=s=>new Set(Array.from({length:Math.max(0,s.length-2)},(_,i)=>s.slice(i,i+3))),x=grams(a),y=grams(b);if(!x.size||!y.size)return a===b;let n=0;for(const g of x)if(y.has(g))n++;return 2*n/(x.size+y.size);};\nconst author=r=>{let s=String(r.bloggerlink||'').trim().toLowerCase().replace(/^https?:\\/\\//,'').replace(/^m\\./,'').replace(/^www\\./,'').replace(/\\/$/,'');if(s.startsWith('blog.naver.com/')){const id=s.split('/')[1]?.split('?')[0];if(id&&!/^(postview|prologue)/i.test(id))return 'naver:'+id;}if(s&&!s.includes('blog.naver.com'))return s;const id=String(r.link||'').match(/(?:m\\.)?blog\\.naver\\.com\\/([^/?]+)\\/\\d+/i)?.[1]||String(r.link||'').match(/[?&]blogId=([^&#]+)/i)?.[1];return id?'naver:'+id.toLowerCase():'';};\nconst posts=[];let ok=0,capped=0,fetched=0;\nfor(const item of $input.all()){const raw=item.json;let b=raw.body??raw;if(typeof b==='string'){try{b=JSON.parse(b);}catch{continue;}}if(raw.error||Number(raw.statusCode||200)>=400||!Array.isArray(b?.items))continue;ok++;if(b.items.length===100)capped++;\n for(const r of b.items){fetched++;const d=String(r.postdate||'');if(!/^\\d{8}$/.test(d))continue;const date=d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8);const dt=new Date(date+'T00:00:00Z');if(!Number.isFinite(+dt)||dt.toISOString().slice(0,10)!==date)continue;\n const url=String(r.link||'');if(!/^https?:\\/\\/[^\\s]+$/i.test(url))continue;const title=clean(r.title).slice(0,200),description=clean(r.description).slice(0,350);if(!title)continue;\n posts.push({title,description,url,date,author:author(r),ad_hint:/협찬|원고료|제공받|체험단|유료광고|소정의\\s*수수료/.test(title+' '+description),fingerprint:key(title+' '+description)});\n }}\nposts.sort((a,b)=>b.date.localeCompare(a.date));\nconst seen=new Set(),groups=[];\nfor(const post of posts){if(seen.has(post.url))continue;seen.add(post.url);const duplicate=groups.some(g=>(post.author&&g.author===post.author&&sim(g.fingerprint,post.fingerprint)>=0.85)||(post.description.length>=80&&g.description.length>=80&&sim(g.fingerprint,post.fingerprint)>=0.94));if(!duplicate)groups.push(post);}\nconst all=groups.map((p,i)=>({...p,id:'B'+String(i+1).padStart(3,'0')}));\nconst authors=new Map(),selected=[];\nfor(const post of all){const k=post.author||post.url;if((authors.get(k)||0)>=2)continue;selected.push(post);authors.set(k,(authors.get(k)||0)+1);if(selected.length>=p.cfg.maxPosts)break;}\nconst ds=all.map(a=>a.date).sort();const sample={first:ds[0]||null,last:ds[ds.length-1]||null};\nreturn [{json:{...p,sample,all_posts:all,selected,has_posts:!!selected.length,coverage:{blog_queries:p.cfg.queries.length,failed_blog_queries:Math.max(0,p.cfg.queries.length-ok),capped_blog_queries:capped,fetched_blog_rows:fetched,period_blog_groups:all.length,ai_blog_groups:selected.length}}}];"
       },
       "id": "social-food-7",
       "name": "블로그 정리",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1100, 100]
+      "position": [
+        1100,
+        100
+      ]
     },
     {
       "parameters": {
@@ -110,7 +131,10 @@
       "name": "후기 있음",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
-      "position": [1320, 100]
+      "position": [
+        1320,
+        100
+      ]
     },
     {
       "parameters": {
@@ -120,7 +144,10 @@
       "name": "AI 요청 준비",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1540, 0]
+      "position": [
+        1540,
+        0
+      ]
     },
     {
       "parameters": {
@@ -146,19 +173,28 @@
       "name": "AI 메뉴 발굴",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1760, 0],
+      "position": [
+        1760,
+        0
+      ],
       "onError": "continueRegularOutput",
-      "notes": "본인의 OpenAI credential을 선택하세요. 모델 사용료가 발생합니다."
+      "notes": "본인의 OpenAI credential을 선택하세요. 모델 사용료가 발생합니다.",
+      "credentials": {
+        "openAiApi": "@@CRED:llm_openai@@"
+      }
     },
     {
       "parameters": {
-        "jsCode": "const p=$('블로그 정리').first().json,raw=$input.first().json;\nlet b=raw.body??raw;const fail=message=>[{json:{foods:[],has_foods:false,failure:message}}];\nif(typeof b==='string'){try{b=JSON.parse(b);}catch{return fail('AI 응답 형식 오류');}}\nif(raw.error||!b||b.error||b.status!=='completed'||!Array.isArray(b.output))return fail('AI 후보 추출 미완료');\nlet obj;try{obj=JSON.parse(b.output.filter(x=>x.type==='message').flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join(''));}catch{return fail('AI 후보 JSON 오류');}\nif(!Array.isArray(obj.foods))return fail('AI 후보 배열 없음');\nconst norm=s=>String(s||'').replace(/\\s+/g,'').toLowerCase(),byId=new Map(p.selected.map(a=>[a.id,a])),foods=[],names=new Set();\nfor(const c of obj.foods.slice(0,5)){if(typeof c.name!=='string'||!c.name.trim()||!Array.isArray(c.evidence)||!Array.isArray(c.keywords))continue;\n const evidenceMap=new Map();for(const e of c.evidence){const post=byId.get(e.post_id);if(post&&typeof e.quote==='string'&&norm(e.quote).length>=4&&(norm(post.title).includes(norm(e.quote))||norm(post.description).includes(norm(e.quote))))evidenceMap.set(post.id,{...post,quote:e.quote.slice(0,160)});}\n const evidence=[...evidenceMap.values()];const keywords=[...new Set(c.keywords.filter(k=>typeof k==='string'&&k.trim().length>=2&&k.trim().length<=40&&evidence.some(a=>norm(a.title+' '+a.description).includes(norm(k)))).map(k=>k.trim()))].slice(0,3);\n if(!evidence.length||!keywords.length||names.has(norm(c.name)))continue;names.add(norm(c.name));\n const contains=post=>keywords.some(k=>norm(post.title+' '+post.description).includes(norm(k)));\n const related=p.all_posts.filter(contains),current=related.filter(a=>a.date>=p.start),previous=related.filter(a=>a.date<p.start);\n const usable=current.filter(a=>a.author&&!a.ad_hint),unique=new Set(usable.map(a=>a.author));\n const localRisk=c.risk!==false||current.some(a=>/리콜|회수|식중독|유해|발암|판매\\s*중단/.test(a.title+' '+a.description));\n foods.push({name:c.name.trim().slice(0,50),brand:String(c.brand||'').slice(0,50),keywords,evidence,reason:String(c.reason||'').slice(0,180),blog_groups:current.length,nonad_groups:usable.length,authors:unique.size,previous_observed_authors:new Set(previous.filter(a=>a.author&&!a.ad_hint).map(a=>a.author)).size,ad_hint_groups:current.filter(a=>a.ad_hint).length,local_risk:localRisk,blog_supported:unique.size>=p.cfg.minAuthors&&usable.length>=p.cfg.minGroups});\n}\nreturn [{json:{foods,has_foods:!!foods.length,failure:null}}];"
+        "jsCode": "const p=$('블로그 정리').first().json,raw=$input.first().json;\nlet b=raw.body??raw;const fail=message=>[{json:{foods:[],has_foods:false,failure:message}}];\nif(typeof b==='string'){try{b=JSON.parse(b);}catch{return fail('AI 응답 형식 오류');}}\nif(raw.error||!b||b.error||b.status!=='completed'||!Array.isArray(b.output))return fail('AI 후보 추출 미완료');\nlet obj;try{obj=JSON.parse(b.output.filter(x=>x.type==='message').flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join(''));}catch{return fail('AI 후보 JSON 오류');}\nif(!Array.isArray(obj.foods))return fail('AI 후보 배열 없음');\nconst norm=s=>String(s||'').replace(/\\s+/g,'').toLowerCase(),byId=new Map(p.selected.map(a=>[a.id,a])),foods=[],names=new Set();\nfor(const c of obj.foods.slice(0,5)){if(typeof c.name!=='string'||!c.name.trim()||!Array.isArray(c.evidence)||!Array.isArray(c.keywords))continue;\n const evidenceMap=new Map();for(const e of c.evidence){const post=byId.get(e.post_id);if(post&&typeof e.quote==='string'&&norm(e.quote).length>=4&&(norm(post.title).includes(norm(e.quote))||norm(post.description).includes(norm(e.quote))))evidenceMap.set(post.id,{...post,quote:e.quote.slice(0,160)});}\n const evidence=[...evidenceMap.values()];const keywords=[...new Set(c.keywords.filter(k=>typeof k==='string'&&k.trim().length>=2&&k.trim().length<=40&&evidence.some(a=>norm(a.title+' '+a.description).includes(norm(k)))).map(k=>k.trim()))].slice(0,3);\n if(!evidence.length||!keywords.length||names.has(norm(c.name)))continue;names.add(norm(c.name));\n const contains=post=>keywords.some(k=>norm(post.title+' '+post.description).includes(norm(k)));\n const related=p.all_posts.filter(contains),current=related;\n const usable=current.filter(a=>a.author&&!a.ad_hint),unique=new Set(usable.map(a=>a.author));\n const localRisk=c.risk!==false||current.some(a=>/리콜|회수|식중독|유해|발암|판매\\s*중단/.test(a.title+' '+a.description));\n foods.push({name:c.name.trim().slice(0,50),brand:String(c.brand||'').slice(0,50),keywords,evidence,reason:String(c.reason||'').slice(0,180),blog_groups:current.length,nonad_groups:usable.length,authors:unique.size,ad_hint_groups:current.filter(a=>a.ad_hint).length,local_risk:localRisk,blog_supported:unique.size>=p.cfg.minAuthors&&usable.length>=p.cfg.minGroups});\n}\nreturn [{json:{foods,has_foods:!!foods.length,failure:null}}];"
       },
       "id": "social-food-11",
       "name": "음식 후보 검증",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1980, 0]
+      "position": [
+        1980,
+        0
+      ]
     },
     {
       "parameters": {
@@ -170,7 +206,10 @@
       "name": "후보 있음",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
-      "position": [2200, 0]
+      "position": [
+        2200,
+        0
+      ]
     },
     {
       "parameters": {
@@ -180,7 +219,10 @@
       "name": "뉴스 확인 요청",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2420, 0]
+      "position": [
+        2420,
+        0
+      ]
     },
     {
       "parameters": {
@@ -191,11 +233,26 @@
         "sendQuery": true,
         "queryParameters": {
           "parameters": [
-            {"name": "query", "value": "={{ $json.query }}"},
-            {"name": "display", "value": "100"},
-            {"name": "start", "value": "1"},
-            {"name": "sort", "value": "date"},
-            {"name": "format", "value": "json"}
+            {
+              "name": "query",
+              "value": "={{ $json.query }}"
+            },
+            {
+              "name": "display",
+              "value": "100"
+            },
+            {
+              "name": "start",
+              "value": "1"
+            },
+            {
+              "name": "sort",
+              "value": "date"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            }
           ]
         },
         "options": {
@@ -213,117 +270,370 @@
       "name": "뉴스 조회",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [2640, 100],
+      "position": [
+        2640,
+        100
+      ],
       "onError": "continueRegularOutput",
-      "notes": "뉴스 검색 권한이 있는 NAVER API HUB Custom Auth credential을 선택하세요."
+      "notes": "뉴스 검색 권한이 있는 NAVER API HUB Custom Auth credential을 선택하세요.",
+      "credentials": {
+        "httpCustomAuth": "@@CRED:naver_api@@"
+      }
     },
     {
       "parameters": {
-        "jsCode": "const p=$('블로그 정리').first().json,v=$('음식 후보 검증').first().json;\nconst norm=s=>String(s||'').replace(/\\s+/g,'').toLowerCase(),clean=s=>String(s||'').replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&quot;/g,'\"').replace(/&#39;|&apos;/g,\"'\").replace(/\\s+/g,' ').trim();\nconst all=[],seen=new Set();let ok=0,capped=0;\nfor(const item of $input.all()){const raw=item.json;let b=raw.body??raw;if(typeof b==='string'){try{b=JSON.parse(b);}catch{continue;}}if(raw.error||Number(raw.statusCode||200)>=400||!Array.isArray(b?.items))continue;ok++;if(b.items.length>=100)capped++;\n for(const r of b.items){const t=new Date(r.pubDate);if(!Number.isFinite(+t))continue;const date=new Date(+t+32400000).toISOString().slice(0,10),url=String(r.originallink||r.link||'');if(date<p.previous_start||date>p.last||!/^https?:\\/\\/[^\\s]+$/i.test(url)||seen.has(url))continue;seen.add(url);all.push({title:clean(r.title).slice(0,200),description:clean(r.description).slice(0,350),date,url});}}\nconst foods=v.foods.map(f=>{const hits=all.filter(a=>f.keywords.some(k=>norm(a.title+' '+a.description).includes(norm(k))));return {...f,news:hits.slice(0,5),news_risk:hits.some(a=>/리콜|회수|식중독|유해|발암|판매\\s*중단/.test(a.title+' '+a.description))};});\nreturn [{json:{foods,news_coverage:{queries:v.foods.length,failed:Math.max(0,v.foods.length-ok),capped},request:{startDate:p.previous_start,endDate:p.last,timeUnit:'date',keywordGroups:foods.map(f=>({groupName:f.name,keywords:f.keywords}))}}}];"
+        "jsCode": "const p=$('블로그 정리').first().json,v=$('음식 후보 검증').first().json;\nconst norm=s=>String(s||'').replace(/\\s+/g,'').toLowerCase(),clean=s=>String(s||'').replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&quot;/g,'\"').replace(/&#39;|&apos;/g,\"'\").replace(/\\s+/g,' ').trim();\nconst all=[],seen=new Set();let ok=0,capped=0;\nfor(const item of $input.all()){const raw=item.json;let b=raw.body??raw;if(typeof b==='string'){try{b=JSON.parse(b);}catch{continue;}}if(raw.error||Number(raw.statusCode||200)>=400||!Array.isArray(b?.items))continue;ok++;if(b.items.length>=100)capped++;\n for(const r of b.items){const t=new Date(r.pubDate);if(!Number.isFinite(+t))continue;const date=new Date(+t+32400000).toISOString().slice(0,10),url=String(r.originallink||r.link||'');if(!/^https?:\\/\\/[^\\s]+$/i.test(url)||seen.has(url))continue;seen.add(url);all.push({title:clean(r.title).slice(0,200),description:clean(r.description).slice(0,350),date,url});}}\nconst foods=v.foods.map(f=>{const hits=all.filter(a=>f.keywords.some(k=>norm(a.title+' '+a.description).includes(norm(k))));return {...f,news:hits.slice(0,5),news_risk:hits.some(a=>/리콜|회수|식중독|유해|발암|판매\\s*중단/.test(a.title+' '+a.description))};});\nreturn [{json:{foods,news_coverage:{queries:v.foods.length,failed:Math.max(0,v.foods.length-ok),capped}}}];"
       },
       "id": "social-food-15",
       "name": "뉴스 확인 정리",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2860, 100]
+      "position": [
+        2860,
+        100
+      ]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "https://naverapihub.apigw.ntruss.com/search-trend/v1/search",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpCustomAuth",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.request) }}",
-        "options": {
-          "timeout": 60000,
-          "response": {
-            "response": {
-              "fullResponse": true,
-              "neverError": true,
-              "responseFormat": "json"
-            }
-          }
-        }
-      },
-      "id": "social-food-16",
-      "name": "검색 관심도 조회",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [3080, 100],
-      "onError": "continueRegularOutput",
-      "notes": "검색어 트렌드 권한이 있는 NAVER API HUB Custom Auth credential을 선택하세요."
-    },
-    {
-      "parameters": {
-        "jsCode": "const p=$('블로그 정리').first().json,v=$('음식 후보 검증').isExecuted?$('음식 후보 검증').first().json:{foods:[],failure:null};\nconst checked=new Date().toISOString(),esc=s=>String(s??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));\nconst envelope=(status,html,observations=[],recommendations=[],watchlist=[])=>[{json:{status,period:{start:p.start,last:p.last,previous_start:p.previous_start},coverage:p.coverage,observations,recommendations,candidates:recommendations,watchlist,trend_checked_at:checked,trend_sources:[...new Set(observations.flatMap(f=>[...f.evidence.map(e=>e.url),...(f.news||[]).map(n=>n.url)]))],trend_html:'<div style=\"padding:18px;background:#f2efff;border-radius:10px\">'+html+'<p style=\"font-size:12px;color:#627581\">블로그·뉴스 검색의 최신 100건 표본을 사용하며 전체 SNS를 조사한 결과가 아닙니다. 인스타그램·틱톡 조회수는 수집하지 않습니다. 작성자 수는 URL로 식별 가능한 작성자 기준이며 광고 표시·유사 홍보문 제거는 완전하지 않습니다. 이전 기간의 표본 수를 전체 언급량 또는 증가율로 해석하지 않습니다. 검색 관심도는 상대 지수(0~100)이며 절대 검색 건수가 아닙니다. 식품 안전·실제 수요·공급 가능 여부는 추가 확인이 필요합니다. 자동 발주하지 않습니다.</p><p style=\"font-size:12px\"><a href=\"https://datalab.naver.com/\">NAVER 데이터랩</a> · 조회 '+esc(checked.slice(0,10))+' UTC</p></div>'}}];\nif(!p.has_posts)return envelope(p.coverage.failed_blog_queries?'unavailable':'no_posts','<p>분석 가능한 기간 내 블로그 표본이 없습니다. 오래된 기간은 최신 검색만으로 복원되지 않을 수 있습니다.</p>');\nif(!v.foods?.length)return envelope(v.failure?'unavailable':'no_candidates','<p>'+esc(v.failure||'근거가 검증된 음식 후보가 없습니다.')+'</p>');\nconst n=$('뉴스 확인 정리').first().json;const raw=$input.first().json;let b=raw.body??raw;if(typeof b==='string'){try{b=JSON.parse(b);}catch{b=null;}}\nconst apiOK=!raw.error&&Number(raw.statusCode||200)<400&&Array.isArray(b?.results)&&b.startDate===p.previous_start&&b.endDate===p.last&&b.timeUnit==='date';\nconst dates=[];for(let t=Date.parse(p.previous_start+'T00:00:00Z');t<=Date.parse(p.last+'T00:00:00Z');t+=86400000)dates.push(new Date(t).toISOString().slice(0,10));\nconst ratio=x=>{if(x===null||x===undefined||typeof x==='boolean'||(typeof x==='string'&&!x.trim()))return null;const q=Number(x);return Number.isFinite(q)&&q>=0&&q<=100?q:null;};\nconst norm=s=>String(s||'').replace(/\\s+/g,'').toLowerCase();\nconst observations=n.foods.map(food=>{const rows=apiOK?b.results.filter(r=>r?.title===food.name):[],m=new Map();let valid=apiOK&&rows.length===1&&Array.isArray(rows[0]?.data);\n for(const r of Array.isArray(rows[0]?.data)?rows[0].data:[]){const q=ratio(r.ratio);if(q===null||!dates.includes(r.period)||m.has(r.period)){valid=false;continue;}m.set(r.period,q);}\n const series=dates.map(date=>({date,ratio:m.get(date)??null}));valid=valid&&series.every(r=>r.ratio!==null);\n const sum=a=>a.reduce((s,r)=>s+r,0),before=series.slice(0,7).map(r=>r.ratio),after=series.slice(7).map(r=>r.ratio);\n const prev=valid?sum(before)/7:null,current=valid?sum(after)/7:null,growth=valid&&prev>=p.cfg.minPrevious?(current-prev)/prev*100:null;\n const rising=valid?after.filter((x,i)=>x>before[i]).length:null,spike=valid&&sum(after)>0?Math.max(...after)/sum(after):null;\n const matches=p.store.filter(s=>food.keywords.some(k=>norm(s.name||s.product_name).includes(norm(k)))).slice(0,5).map(s=>({id:s.id??s.product_id??null,name:s.name||s.product_name}));\n let category='후기 관찰 · 검색 상승 미확인',tier=2,eligible=false;\n if(food.local_risk||food.news_risk){category='주의 이슈 · 보류';tier=4;}\n else if(!food.blog_supported){category='초기 발견 · 추가 후기 필요';tier=3;}\n else if(!valid){category='소셜 후기 관찰 · 검색 자료 부족';}\n else if(current>=p.cfg.minCurrent&&prev<p.cfg.minPrevious){category='신규 관심 관찰 후보';tier=1;}\n else if(current>=p.cfg.minCurrent&&growth>=p.cfg.minGrowth&&rising>=p.cfg.minRisingDays&&(spike===null||spike<=p.cfg.maxSpikeShare)){category='검색 관심 상승 후보';tier=0;eligible=true;}\n return {...food,series,search_complete:valid,previous_mean:prev,current_mean:current,growth_percent:growth,rising_days:rising,spike_share:spike,matches,category,tier,eligible};\n}).sort((a,b)=>a.tier-b.tier||b.authors-a.authors||(b.current_mean??-1)-(a.current_mean??-1));\nconst recommendations=observations.filter(r=>r.eligible).slice(0,p.cfg.maxRecommendations);\nconst watchlist=observations.filter(r=>!r.eligible&&r.tier<4);\nconst f=x=>x===null?'미확인':Number(x).toFixed(1),pct=x=>x===null?'—':(x>=0?'+':'')+f(x)+'%';\nlet html='<p><strong>블로그 발굴 → 뉴스 확인 → 검색 관심도 비교</strong></p><p style=\"font-size:12px\">대상 '+esc(p.start)+' ~ '+esc(p.last)+' · 분석 후기 '+p.selected.length+'개 · 블로그 조회 실패 '+p.coverage.failed_blog_queries+'건 · 뉴스 조회 실패 '+n.news_coverage.failed+'건</p>';\nif(!apiOK)html+='<p style=\"padding:10px;background:#fff4dc\">데이터랩 조회 실패. 후보를 삭제하지 않고 후기 관찰 정보로 표시합니다.</p>';\nhtml+='<table width=\"100%\" cellpadding=\"7\" cellspacing=\"0\" style=\"font-size:12px;border-collapse:collapse\"><tr style=\"background:#17364b;color:white\"><th>음식·메뉴</th><th>작성자</th><th>이전 지수</th><th>최근 지수</th><th>판정</th></tr>';\nfor(const c of observations)html+='<tr><td>'+esc(c.name)+'</td><td>'+c.authors+'</td><td>'+f(c.previous_mean)+'</td><td>'+f(c.current_mean)+'</td><td>'+esc(c.category)+'</td></tr>';html+='</table>';\nfor(const c of observations){html+='<div style=\"margin-top:12px;padding:12px;background:white\"><strong>'+esc(c.name)+' · '+esc(c.category)+'</strong>'+(c.brand?'<p>브랜드·상호: '+esc(c.brand)+'</p>':'')+'<p>수집 표본: 최근 후기 묶음 '+c.blog_groups+'개 / 광고 표시 없이 작성자 확인된 묶음 '+c.nonad_groups+'개 / 작성자 '+c.authors+'명</p><p>상대 관심도 '+f(c.previous_mean)+' → '+f(c.current_mean)+' · 변화 '+pct(c.growth_percent)+'</p>';\nif(c.tier===1)html+='<p>이전 관심도가 낮은 신규 신호입니다. 전체 시장에서 처음 등장했다는 뜻은 아니며 확정 추천과 구분해 관찰합니다.</p>';\nhtml+='<p><strong>AI 해석:</strong> '+esc(c.reason)+'</p>';\nfor(const e of c.evidence.slice(0,3))html+='<p style=\"font-size:12px\"><a href=\"'+esc(e.url)+'\">'+esc(e.title.slice(0,90))+'</a> · 작성일 '+esc(e.date)+(e.ad_hint?' · 광고성 표현 감지':'')+'<br>'+esc(e.quote)+'</p>';\nhtml+='<p style=\"font-size:12px\">뉴스 확인: '+(c.news.length?c.news.length+'건의 관련 검색 표본':'관련 기사 미확인 · 기사 없음/안전함을 뜻하지 않음')+'</p>';\nfor(const q of c.news.slice(0,2))html+='<p style=\"font-size:12px\"><a href=\"'+esc(q.url)+'\">'+esc(q.title.slice(0,90))+'</a> · 네이버 제공일 '+esc(q.date)+'</p>';\nhtml+='<p style=\"font-size:12px\">'+(c.matches.length?'매장 전달 표본의 이름 유사 상품: '+c.matches.map(x=>esc(x.name)).join(', '):'매장 전달 표본에서 이름 일치 미확인. 전체 상품·공급처 확인 필요')+'</p></div>';}\nhtml+='<p style=\"font-size:12px\">운영 기준: 작성자 '+p.cfg.minAuthors+'명·광고 표현 미감지 표본 '+p.cfg.minGroups+'개 이상. 검색 상승 후보는 이전 평균 ≥ '+p.cfg.minPrevious+', 최근 평균 ≥ '+p.cfg.minCurrent+', 변화 ≥ '+p.cfg.minGrowth+'%, 상승일 ≥ '+p.cfg.minRisingDays+'일, 하루 집중도 ≤ '+Math.round(p.cfg.maxSpikeShare*100)+'%. 기준은 휴리스틱입니다. 초기 발견·신규 관심·검색 미확인 후보도 위 목록에서 보존합니다.</p>';\nreturn envelope(recommendations.length?'ok':watchlist.length?'watchlist':'held',html,observations,recommendations,watchlist);"
+        "jsCode": "// 트렌드 결과 — 비교 없이(2026-12-04 사용자 결정): 조회 시점의 최신 블로그 · 뉴스 표본으로만 판정한다\n// 네이버 검색 API 는 날짜 필터가 없어 최신 100건이 며칠 치에 그친다 → 지난주 대 그 전 주 비교 · 데이터랩 증가율은 쓰지 않는다\n// 판정: 위험 신호 → 주의 · 보류 / 작성자 minAuthors 명 이상 · 광고 표현 없는 후기 minGroups 개 이상 → 후기 다수 관찰(추천) / 그 밖 → 초기 발견\nconst p=$('블로그 정리').first().json,v=$('음식 후보 검증').isExecuted?$('음식 후보 검증').first().json:{foods:[],failure:null};\nconst checked=new Date().toISOString(),esc=s=>String(s??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));\nconst range=p.sample&&p.sample.first?p.sample.first+(p.sample.last&&p.sample.last!==p.sample.first?' ~ '+p.sample.last:''):'표본 없음';\nconst envelope=(status,html,observations=[],recommendations=[],watchlist=[])=>[{json:{status,period:{start:p.start,last:p.last},sample_range:p.sample||null,coverage:p.coverage,observations,recommendations,candidates:recommendations,watchlist,trend_checked_at:checked,trend_sources:[...new Set(observations.flatMap(f=>[...f.evidence.map(e=>e.url),...(f.news||[]).map(n=>n.url)]))],trend_html:'<div style=\"padding:18px;background:#f2efff;border-radius:10px\">'+html+'<p style=\"font-size:12px;color:#627581\">보고서 발송 시점의 네이버 블로그 · 뉴스 검색 최신 100건 표본(검색어 '+p.cfg.queries.length+'개)을 사용합니다. 보고 기간의 판매 집계와 같은 기간이 아니며, 이전 기간과 비교하지 않습니다. 전체 SNS를 조사한 결과가 아니고 인스타그램 · 틱톡 조회수는 수집하지 않습니다. 작성자 수는 URL로 식별 가능한 작성자 기준이며 광고 표시 · 유사 홍보문 제거는 완전하지 않습니다. 식품 안전 · 실제 수요 · 공급 가능 여부는 추가 확인이 필요합니다. 자동 발주하지 않습니다.</p><p style=\"font-size:12px\">조회 '+esc(checked.slice(0,10))+' UTC</p></div>'}}];\nif(!p.has_posts)return envelope(p.coverage.failed_blog_queries?'unavailable':'no_posts','<p>블로그 검색 결과를 가져오지 못했습니다.</p>');\nif(!v.foods?.length)return envelope(v.failure?'unavailable':'no_candidates','<p>'+esc(v.failure||'근거가 검증된 음식 후보가 없습니다.')+'</p>');\nconst n=$('뉴스 확인 정리').first().json;\nconst norm=s=>String(s||'').replace(/\\s+/g,'').toLowerCase();\nconst observations=n.foods.map(food=>{\n const matches=p.store.filter(s=>food.keywords.some(k=>norm(s.name||s.product_name).includes(norm(k)))).slice(0,5).map(s=>({id:s.id??s.product_id??null,name:s.name||s.product_name}));\n let category='초기 발견 · 추가 후기 필요',tier=1,eligible=false;\n if(food.local_risk||food.news_risk){category='주의 이슈 · 보류';tier=2;}\n else if(food.blog_supported){category='후기 다수 관찰';tier=0;eligible=true;}\n return {...food,matches,category,tier,eligible};\n}).sort((a,b)=>a.tier-b.tier||b.authors-a.authors||b.nonad_groups-a.nonad_groups);\nconst recommendations=observations.filter(r=>r.eligible).slice(0,p.cfg.maxRecommendations);\nconst watchlist=observations.filter(r=>!r.eligible&&r.tier<2);\nlet html='<p><strong>블로그 발굴 → 뉴스 확인</strong></p><p style=\"font-size:12px\">표본 작성일 '+esc(range)+' · 분석 후기 '+p.selected.length+'개 · 블로그 조회 실패 '+p.coverage.failed_blog_queries+'건 · 뉴스 조회 실패 '+n.news_coverage.failed+'건</p>';\nhtml+='<table width=\"100%\" cellpadding=\"7\" cellspacing=\"0\" style=\"font-size:12px;border-collapse:collapse\"><tr style=\"background:#17364b;color:white\"><th>음식·메뉴</th><th>작성자</th><th>후기 묶음</th><th>관련 기사</th><th>판정</th></tr>';\nfor(const c of observations)html+='<tr><td>'+esc(c.name)+'</td><td>'+c.authors+'</td><td>'+c.blog_groups+'</td><td>'+c.news.length+'</td><td>'+esc(c.category)+'</td></tr>';html+='</table>';\nfor(const c of observations){html+='<div style=\"margin-top:12px;padding:12px;background:white\"><strong>'+esc(c.name)+' · '+esc(c.category)+'</strong>'+(c.brand?'<p>브랜드·상호: '+esc(c.brand)+'</p>':'')+'<p>수집 표본: 후기 묶음 '+c.blog_groups+'개 / 광고 표시 없이 작성자 확인된 묶음 '+c.nonad_groups+'개 / 작성자 '+c.authors+'명</p>';\nhtml+='<p><strong>AI 해석:</strong> '+esc(c.reason)+'</p>';\nfor(const e of c.evidence.slice(0,3))html+='<p style=\"font-size:12px\"><a href=\"'+esc(e.url)+'\">'+esc(e.title.slice(0,90))+'</a> · 작성일 '+esc(e.date)+(e.ad_hint?' · 광고성 표현 감지':'')+'<br>'+esc(e.quote)+'</p>';\nhtml+='<p style=\"font-size:12px\">뉴스 확인: '+(c.news.length?c.news.length+'건의 관련 검색 표본':'관련 기사 미확인 · 기사 없음/안전함을 뜻하지 않음')+'</p>';\nfor(const q of c.news.slice(0,2))html+='<p style=\"font-size:12px\"><a href=\"'+esc(q.url)+'\">'+esc(q.title.slice(0,90))+'</a> · 네이버 제공일 '+esc(q.date)+'</p>';\nhtml+='<p style=\"font-size:12px\">'+(c.matches.length?'매장 전달 표본의 이름 유사 상품: '+c.matches.map(x=>esc(x.name)).join(', '):'매장 전달 표본에서 이름 일치 미확인. 전체 상품·공급처 확인 필요')+'</p></div>';}\nhtml+='<p style=\"font-size:12px\">운영 기준: 작성자 '+p.cfg.minAuthors+'명 · 광고 표현 미감지 후기 '+p.cfg.minGroups+'개 이상이면 후기 다수 관찰. 리콜 · 식중독 등 위험 표현이 있으면 보류. 기준은 휴리스틱입니다.</p>';\nreturn envelope(recommendations.length?'ok':watchlist.length?'watchlist':'held',html,observations,recommendations,watchlist);"
       },
       "id": "social-food-17",
       "name": "트렌드 결과",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [3300, 260]
+      "position": [
+        3300,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 시작 준비: 업무 식별자만 뽑는다. 원문 메시지 · 키는 남기지 않는다(산출물 양식 6절)\nconst j = $json || {};\nconst b = (j.body && typeof j.body === 'object') ? j.body : {};\nlet ref_kind = '', ref_id = '';\nfor (const k of [\"batch_id\", \"ar_id\", \"session_id\", \"request_id\", \"close_date\", \"run_id\"]) {\n  const v = j[k] ?? b[k];\n  if (v !== undefined && v !== null && v !== '' && typeof v !== 'object') { ref_kind = k; ref_id = String(v).slice(0, 80); break; }\n}\nreturn { json: { flow: \"daily\", workflow_key: \"tool_food_social_trend\", workflow_name: String($workflow.name || ''),\n  execution_id: String($execution.id), mode: \"subworkflow\" + ($execution.mode === 'test' ? ':test' : ''), ref_kind, ref_id,\n  items: $(\"보고서에서 호출\").all().length } };"
+      },
+      "id": "log-tool_food_social_trend-sprep",
+      "name": "[LOG] 시작 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, items)\n  SELECT $1::text, '시작', 'start', $2::text, $3::text, $4::text, NULLIF($5::text, ''), 'system', NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int\n  WHERE NOT EXISTS (SELECT 1 FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작')\n  RETURNING id)\nSELECT count(*)::int AS logged FROM ins;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.workflow_name, $json.mode, $json.ref_kind, $json.ref_id, $json.items ] }}"
+        }
+      },
+      "id": "log-tool_food_social_trend-slog",
+      "name": "[LOG] 시작 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        460
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패(DB 장애)는 흐름을 멈추지 않는다 · 시작 한 줄(sql/07_exec_log.sql). 항목마다 돌지만 행은 실행당 1줄"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 입력 복원: 시작 기록(Postgres)의 출력 대신 트리거 항목을 그대로 다음 노드에 넘긴다 (항목 짝 유지)\nconst it = $(\"보고서에서 호출\").item;\nreturn it.binary ? { json: it.json, binary: it.binary } : { json: it.json };"
+      },
+      "id": "log-tool_food_social_trend-sres",
+      "name": "[LOG] 입력 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 종료 준비: 출구 출력에서 결과 코드 · 상태 · 오류 코드만 뽑는다\nconst out = $input.all();\nconst j = (out[0] && out[0].json) || {};\nconst pick = (v, n) => (v === undefined || v === null || typeof v === 'object') ? '' : String(v).slice(0, n);\nconst SECRET_RE = new RegExp(['s' + 'k-[A-Za-z0-9_-]{8,}', 'ey' + 'JhbGci[A-Za-z0-9_.-]*', 'gh[pousr]_[A-Za-z0-9]{10,}', 'post' + 'gres(?:ql)?:[^ ]+', 'Bearer +[A-Za-z0-9._-]+', 'Bot +[A-Za-z0-9._-]{20,}'].join('|'), 'g');\nconst eo = j.error ?? (j.body && typeof j.body === 'object' ? j.body.error : undefined);   // 웹훅 응답은 body.error\nconst e = (eo && typeof eo === 'object') ? (eo.code || eo.message) : eo;\nconst result = pick(j.result ?? j.outcome ?? j.verdict ?? j.code ?? (j.ok === true ? 'ok' : j.ok === false ? 'not_ok' : ''), 60);\nreturn [{ json: { flow: \"daily\", workflow_key: \"tool_food_social_trend\", actor: \"external\", execution_id: String($execution.id),\n  result, status_to: pick(j.status, 40), error_code: pick(e, 200).replace(SECRET_RE, '[가림]').slice(0, 120), items: out.length } }];"
+      },
+      "id": "log-tool_food_social_trend-eprep",
+      "name": "[LOG] 종료 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, result, status_to, error_code, items, duration_ms)\nSELECT $1::text, '종료', 'ok', $2::text, $3::text, s.workflow_name, s.mode, $4::text, s.ref_kind, s.ref_id,\n       NULLIF($5::text, ''), NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int,\n       CASE WHEN s.created_at IS NULL THEN NULL ELSE (extract(epoch FROM clock_timestamp() - s.created_at) * 1000)::int END\nFROM (SELECT 1) one\nLEFT JOIN LATERAL (SELECT * FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작' ORDER BY id LIMIT 1) s ON true\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.actor, $json.result, $json.status_to, $json.error_code, $json.items ] }}"
+        }
+      },
+      "id": "log-tool_food_social_trend-elog",
+      "name": "[LOG] 종료 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3520,
+        520
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패는 흐름을 멈추지 않는다 · 종료 한 줄 · 처리시간(시작 기록부터 ms)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 출구 복원: 원래 출구의 출력을 그대로 돌려준다 (서브워크플로우 반환값 · 웹훅 응답 유지)\nreturn $(\"트렌드 결과\").all().map(it => it.binary ? { json: it.json, binary: it.binary } : { json: it.json });"
+      },
+      "id": "log-tool_food_social_trend-eres",
+      "name": "[LOG] 출구 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        520
+      ]
     }
   ],
   "connections": {
-    "수동 테스트": {
-      "main": [[{"node": "테스트 입력", "type": "main", "index": 0}]]
-    },
-    "테스트 입력": {
-      "main": [[{"node": "기간 설정", "type": "main", "index": 0}]]
-    },
     "보고서에서 호출": {
-      "main": [[{"node": "기간 설정", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "기간 설정": {
-      "main": [[{"node": "블로그 검색 요청", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "블로그 검색 요청",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "블로그 검색 요청": {
-      "main": [[{"node": "블로그 조회", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "블로그 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "블로그 조회": {
-      "main": [[{"node": "블로그 정리", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "블로그 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "블로그 정리": {
-      "main": [[{"node": "후기 있음", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "후기 있음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "후기 있음": {
       "main": [
-        [{"node": "AI 요청 준비", "type": "main", "index": 0}],
-        [{"node": "트렌드 결과", "type": "main", "index": 0}]
+        [
+          {
+            "node": "AI 요청 준비",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "트렌드 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
     "AI 요청 준비": {
-      "main": [[{"node": "AI 메뉴 발굴", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "AI 메뉴 발굴",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "AI 메뉴 발굴": {
-      "main": [[{"node": "음식 후보 검증", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "음식 후보 검증",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "음식 후보 검증": {
-      "main": [[{"node": "후보 있음", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "후보 있음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "후보 있음": {
       "main": [
-        [{"node": "뉴스 확인 요청", "type": "main", "index": 0}],
-        [{"node": "트렌드 결과", "type": "main", "index": 0}]
+        [
+          {
+            "node": "뉴스 확인 요청",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "트렌드 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
     "뉴스 확인 요청": {
-      "main": [[{"node": "뉴스 조회", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "뉴스 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "뉴스 조회": {
-      "main": [[{"node": "뉴스 확인 정리", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "뉴스 확인 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "뉴스 확인 정리": {
-      "main": [[{"node": "검색 관심도 조회", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "트렌드 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
-    "검색 관심도 조회": {
-      "main": [[{"node": "트렌드 결과", "type": "main", "index": 0}]]
+    "[LOG] 시작 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 입력 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 입력 복원": {
+      "main": [
+        [
+          {
+            "node": "기간 설정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "트렌드 결과": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 출구 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
-  "pinData": {},
-  "active": false,
   "settings": {
     "executionOrder": "v1",
     "timezone": "Asia/Seoul",

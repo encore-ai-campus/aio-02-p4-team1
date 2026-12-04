@@ -49,7 +49,7 @@ def flow_of(key: str) -> str:
         return "alert"
     if key.startswith("qna_") or key in ("kb_search", "tool_history"):
         return "qna"
-    if key.startswith("daily_") or key == "tool_odoo_waste":
+    if key.startswith(("daily_", "periodic_")) or key in ("tool_odoo_waste", "tool_food_social_trend"):  # 마감 · 정기 보고
         return "daily"
     if key.startswith("kb_ingest"):
         return "ingest"
