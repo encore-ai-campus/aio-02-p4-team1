@@ -91,4 +91,6 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows 콘솔(cp949)에서 한글 외 문자(—) 출력 시 UnicodeEncodeError 방지
+    sys.stderr.reconfigure(encoding="utf-8")
     main()

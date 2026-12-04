@@ -404,6 +404,19 @@ def check_workflow(w, src, m, conf, rep: Report):
         if len(terminals) != 1:
             rep.add(level, key, "G-A4", f"출구 노드가 {len(terminals)}개: {terminals} — Merge 후 단일 출구 노드로 모은다")
 
+    # 실행 기록 — 모든 워크플로우 (sql/07_exec_log.sql · n8n/tools/add_exec_log.py)
+    # 트리거 바로 뒤에 [LOG] 시작 준비, 마지막 출구가 [LOG] 출구 복원이어야 실행 1건이 시작 · 종료 한 줄씩 남는다
+    log_fix = "python n8n/tools/add_exec_log.py --apply 로 다시 넣는다"
+    missing = [n for n in ("[LOG] 시작 기록", "[LOG] 종료 기록", "[LOG] 입력 복원", "[LOG] 출구 복원") if n not in live]
+    if missing:
+        rep.add("FAIL", key, "실행기록", f"실행 기록 노드가 없다: {missing} — {log_fix}")
+    else:
+        bad_start = [t for t in triggers if [x.get("node") for o in ((conns.get(t) or {}).get("main") or []) for x in (o or [])] != ["[LOG] 시작 준비"]]
+        if bad_start:
+            rep.add("FAIL", key, "실행기록", f"트리거 {bad_start} 가 [LOG] 시작 준비로 바로 이어지지 않는다 — {log_fix}")
+        if terminals != ["[LOG] 출구 복원"]:
+            rep.add("FAIL", key, "실행기록", f"마지막 출구가 [LOG] 출구 복원이 아니다: {terminals} — 출구 뒤에 노드를 붙였으면 {log_fix}")
+
 
 def collect_design_ids(src):
     ids = set()

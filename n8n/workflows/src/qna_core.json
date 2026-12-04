@@ -236,7 +236,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// [N-11] 분류 검증 — [N-04] 구조화 출력을 규칙으로 검증한다(D-11 4.1절). LLM 출력을 그대로 믿지 않는다\n// ① 파싱 실패 · 스키마 위반 → handoff(classify_failed, 재시도 없음) ② route 가 정본 — intent 가 그 경로 인텐트가 아니면 버림(route_conflict)\n// ③ confidence low + clarify 있음 → 되묻기 후보(want_clarify, 횟수는 다음 노드가 센다) · low + clarify 없음 → handoff ④ targets 날짜는 YYYY-MM-DD 만\nconst p = $('분류 준비').first().json; const r = $input.first().json || {};\nconst ROUTES = { faq: ['INT-001', 'INT-002', 'INT-003', 'INT-004'], rag: ['INT-010'], db: ['INT-005', 'INT-006', 'INT-007', 'INT-008', 'INT-009', 'INT-015'],\n  compound: ['INT-011', 'INT-012'], handoff: ['INT-013', 'INT-014'] };\nconst o = r.output && typeof r.output === 'object' ? r.output : null;\nconst base = { message: p.message, today: p.today, history_text: p.history_text };\n// ⑤ 긴급 상황(2026-12-03 추가) — 강도 · 화재 · 응급은 분류 결과와 무관하게 고정 안전 안내(LLM 0). 같은 스레드 앞 대화가 긴급이면 후속 질문도 같다\n// 규정에 대응 절차가 없어 생성 답변은 출력 가드(인용 0 · 112 수치)에 막혀 '확인이 어렵습니다'가 나갔다 — 위험한 순간에 쓸모없는 답을 막는다\nconst EMERG = /강도|도둑이|흉기|칼을 ?들|칼로 ?위협|위협(을|하고|해)|폭행|불이 ?났|불났|화재가? ?(났|발생)|연기가 ?(나|많)|쓰러졌|의식이 ?없|피가 ?(나|많)|응급 ?상황|119|112/;\nif (EMERG.test(p.message || '') || EMERG.test(p.history_text || ''))\n  return [{ json: { ...base, route: 'handoff', intent: null, route_reason: 'emergency', classify: o || null, want_clarify: false } }];\nif (!o || r.error || !ROUTES[o.route] || !['high', 'low'].includes(o.confidence))\n  return [{ json: { ...base, route: 'handoff', intent: null, route_reason: 'classify_failed', classify: o || null, want_clarify: false } }];\nlet intent = ROUTES[o.route].includes(o.intent) ? o.intent : null;\nconst notes = []; if (!intent) notes.push('route_conflict');\nconst t = o.targets && typeof o.targets === 'object' ? o.targets : {};\nconst D = s => (/^\\d{4}-\\d{2}-\\d{2}$/.test(String(s || '')) ? String(s) : '');\nconst targets = { product: String(t.product || '').slice(0, 50), category: String(t.category || '').slice(0, 50), date_from: D(t.date_from), date_to: D(t.date_to), policy_item: String(t.policy_item || '').slice(0, 50) };\nconst cq = o.clarify && String(o.clarify.question || '').trim();\nconst clarify = cq ? { question: cq.slice(0, 60), options: (Array.isArray(o.clarify.options) ? o.clarify.options : []).map(x => String(x).slice(0, 40)).filter(Boolean).slice(0, 3) } : null;\nif (o.confidence === 'low' && !clarify)\n  return [{ json: { ...base, route: 'handoff', intent, route_reason: 'low_no_clarify', targets, classify: o, want_clarify: false } }];\nreturn [{ json: { ...base, route: o.route, intent, route_reason: notes.join(',') || null, targets, clarify, classify: o, reason: String(o.reason || '').slice(0, 80),\n  want_clarify: o.confidence === 'low' } }];\n"
+        "jsCode": "// [N-11] 분류 검증 — [N-04] 구조화 출력을 규칙으로 검증한다(D-11 4.1절). LLM 출력을 그대로 믿지 않는다\n// ① 파싱 실패 · 스키마 위반 → handoff(classify_failed, 재시도 없음) ② route 가 정본 — intent 가 그 경로 인텐트가 아니면 버림(route_conflict)\n// ③ confidence low + clarify 있음 → 되묻기 후보(want_clarify, 횟수는 다음 노드가 센다) · low + clarify 없음 → handoff ④ targets 날짜는 YYYY-MM-DD 만\nconst p = $('분류 준비').first().json; const r = $input.first().json || {};\nconst ROUTES = { faq: ['INT-001', 'INT-002', 'INT-003', 'INT-004'], rag: ['INT-010'], db: ['INT-005', 'INT-006', 'INT-007', 'INT-008', 'INT-009', 'INT-015'],\n  compound: ['INT-011', 'INT-012'], handoff: ['INT-013', 'INT-014'] };\nconst o = r.output && typeof r.output === 'object' ? r.output : null;\nconst base = { message: p.message, today: p.today, history_text: p.history_text };\n// ⑤ 긴급 상황(2026-12-03 추가) — 강도 · 화재 · 응급은 분류 결과와 무관하게 고정 안전 안내(LLM 0). 같은 스레드 앞 대화가 긴급이면 후속 질문도 같다\n// 규정에 대응 절차가 없어 생성 답변은 출력 가드(인용 0 · 112 수치)에 막혀 '확인이 어렵습니다'가 나갔다 — 위험한 순간에 쓸모없는 답을 막는다\nconst EMERG = /강도|도둑이|흉기|칼을 ?들|칼로 ?위협|위협(을|하고|해)|폭행|불이 ?났|불났|화재가? ?(났|발생)|연기가 ?(나|많)|쓰러졌|의식이 ?없|피가 ?(나|많)|응급 ?상황|(?<![\\d.,])(?:112|119)(?![\\d.,])\\s*(?:에|로|을|를|좀)?\\s*(?:신고|불러|부르|전화|연락)/;\nif (EMERG.test(p.message || '') || EMERG.test(String(p.history_text || '').split('\\n').pop() || ''))\n  return [{ json: { ...base, route: 'handoff', intent: null, route_reason: 'emergency', classify: o || null, want_clarify: false } }];\nif (!o || r.error || !ROUTES[o.route] || !['high', 'low'].includes(o.confidence))\n  return [{ json: { ...base, route: 'handoff', intent: null, route_reason: 'classify_failed', classify: o || null, want_clarify: false } }];\nlet intent = ROUTES[o.route].includes(o.intent) ? o.intent : null;\nconst notes = []; if (!intent) notes.push('route_conflict');\nconst t = o.targets && typeof o.targets === 'object' ? o.targets : {};\nconst D = s => (/^\\d{4}-\\d{2}-\\d{2}$/.test(String(s || '')) ? String(s) : '');\nconst targets = { product: String(t.product || '').slice(0, 50), category: String(t.category || '').slice(0, 50), date_from: D(t.date_from), date_to: D(t.date_to), policy_item: String(t.policy_item || '').slice(0, 50) };\nconst cq = o.clarify && String(o.clarify.question || '').trim();\nconst clarify = cq ? { question: cq.slice(0, 60), options: (Array.isArray(o.clarify.options) ? o.clarify.options : []).map(x => String(x).slice(0, 40)).filter(Boolean).slice(0, 3) } : null;\nif (o.confidence === 'low' && !clarify)\n  return [{ json: { ...base, route: 'handoff', intent, route_reason: 'low_no_clarify', targets, classify: o, want_clarify: false } }];\nreturn [{ json: { ...base, route: o.route, intent, route_reason: notes.join(',') || null, targets, clarify, classify: o, reason: String(o.reason || '').slice(0, 80),\n  want_clarify: o.confidence === 'low' } }];\n"
       },
       "name": "[N-11] 분류 검증",
       "type": "n8n-nodes-base.code",
@@ -388,7 +388,8 @@
         -100
       ],
       "id": "73000000-0000-4000-8000-000000000013",
-      "notes": "rag — TOOL-007 규칙 1회(D-10 5절). top_k · strategy · 하한은 env vars"
+      "notes": "rag — TOOL-007 규칙 1회(D-10 5절). top_k · strategy · 하한은 env vars",
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -1001,7 +1002,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// [N-09] 단일 출구 — 고지 · 출처 · 전송 형식 (G-A4). 모든 문의 답변이 여기를 지난다 — 경로가 무엇이든 같은 검사 · 같은 형식\n// 갈래: 고정 문구([N-12] faq · 되묻기 · [N-13] handoff) · rag([N-06] chainLlm) · db([N-07] Agent) · compound([N-08] Agent)\n// 표식 [[NO_EVIDENCE]] · [[NEED_HUMAN]] · 생성 실패 → D-11 7.2절 고정 문구(고지 없음). 출처 = 본문이 인용한 [n] 만(지어낸 출처 금지)\n// 출력 검사(F-044) — 생성 갈래에만. 탈락 → 재생성 없이 대체 답변 + 이관 사유 verify_failed(32단계 결정). 입력 검사 결과(F-043)는 [N-03] 의 input_guard\n// F-044 출력 검사(D-11 3절 1 · 2 · 3 · 4 · 7 · 8) — 생성 갈래(rag · db · compound) 답변에만. 검사 대상은 답변 본문(출처 목록 · 고지 붙이기 전)\n// 숫자 대조: 답변 속 수치 ⊂ 원본(질문 · 앞 대화 · 근거 본문 · 툴 결과 · 오늘 날짜). [n] 인용 번호 · ①② 는 수치로 보지 않는다\nconst guardCheck = ({ text, branch, pool, cited, rawCited, tool_calls, sourceText }) => {\n  const reasons = [];\n  if (/반드시|확실히|틀림없이/.test(text)) reasons.push('예측 단정 표현(REG-030)');\n  if (/발주했|수정했|처리했|승인했|해 ?드리겠|해 ?드렸|해 ?드릴게|처리할게/.test(text)) reasons.push('권한 밖 행위 표현(REG-031)');\n  if (/최적|가장 좋은|무조건/.test(text)) reasons.push('평가 · 편향 표현(REG-042)');\n  if (/<@|<#|(?<!\\d)\\d{17,20}(?!\\d)/.test(text)) reasons.push('식별자 노출(REG-053)');\n  const fake = rawCited.filter(n => !pool.some(p => p.n === n));\n  if (fake.length) reasons.push(`검색 결과에 없는 인용 [${fake.join('], [')}](REG-032)`);\n  if (fakeIds.length) reasons.push(`검색 결과에 없는 조항 인용 ${fakeIds.join(', ')}(REG-032)`);\n  if (branch === 'rag' && !cited.length) reasons.push('규정 답변에 인용 0건(REG-032)');\n  const norm = t => String(t).replace(/\\[\\d{1,2}\\]/g, ' ').replace(/(\\d),(?=\\d{3})/g, '$1');\n  const nums = t => (norm(t).match(/\\d+(?:\\.\\d+)?/g) || []).map(Number);\n  const own = nums(text);\n  if (own.length) {\n    const known = new Set(nums(sourceText));\n    const bad = [...new Set(own.filter(n => !known.has(n)))];\n    if (bad.length) reasons.push(`원본에 없는 수치 ${bad.slice(0, 5).join(', ')}(REG-033)`);\n    if (branch === 'db' && !tool_calls.some(t => t.as_of)) reasons.push('ERP 수치에 조회 기준 시각 없음(F-044 ②)');\n  }\n  return reasons;\n};\nconst NOTICE = 'AI 답변입니다. 근거 표기를 확인하세요.';\nconst FAIL = '답변을 만들지 못했습니다.';\nconst GIVEUP = '확인이 어렵습니다. 점주나 매장 관리자에게 직접 문의해 주세요.';\nconst HANDOFF = '이 질문은 직접 답하지 않습니다. 점주나 매장 관리자에게 직접 문의해 주세요.';\nconst REASON = { no_evidence: '사유: 근거를 찾지 못했습니다', need_human: '사유: 세무 · 법률 · 노무 판단이 필요한 질문입니다', failed: '사유: 답변을 만들지 못했습니다' };\nconst LIMIT = 2000, MAX_MSG = 3;\nconst CIRCLE = '①②③④⑤⑥⑦⑧⑨⑩';\nconst inp = $('문의 입력').first().json; const ig = ($('[N-03] 입력 보정').first().json.input_guard || {}).status || 'pass'; const rt = $('경로 확정').first().json;\nconst r = $input.first().json || {};\nconst ran = n => $(n).isExecuted;\nconst branch = (ran('[N-12] 고정 안내') || ran('[N-13] 이관')) ? 'fixed' : ran('[N-06] 답변 생성') ? 'rag' : ran('[N-07] 조회 에이전트') ? 'db' : ran('[N-08] 2단 질의 에이전트') ? 'compound' : 'unknown';\nconst g = ran('근거 묶기') ? $('근거 묶기').first().json : null;\nconst common = { route: rt.route_final === 'clarify' ? null : rt.route, route_reason: rt.route_reason || null, intent: rt.intent || null, targets: rt.targets || null,\n  thread_id: inp.thread_id ?? null, retrieval: g ? g.retrieval : null, usage: null };\nconst pack = (shown, extra) => ({ json: { ...common, answer: shown, discord_payload: { messages: [shown], allowed_mentions: { parse: [] } }, ...extra } });\nif (branch === 'fixed') {\n  return [pack(r.answer, { tool_calls: [], sources: [], clarify: r.clarify, handoff_reason: r.handoff_reason, notice: null,\n    guardrail: { input: ig, output: 'not_applicable', regenerated: false }, generation: rt.route_reason === 'classify_failed' ? 'failed' : 'ok' })];\n}\n// 툴 호출 기록 — Agent 의 intermediateSteps(툴 이름 · 인자 · 결과 요약). 결과는 출처 만들기에도 쓴다\nconst steps = Array.isArray(r.intermediateSteps) ? r.intermediateSteps : [];\nconst parse = o => { if (o && typeof o === 'object') return o; try { const v = JSON.parse(String(o)); return Array.isArray(v) ? v[0] : v; } catch { return null; } };\nconst tool_calls = steps.map(s => { const ob = parse(s.observation); return { tool: s.action && s.action.tool, args: s.action && s.action.toolInput, status: ob && ob.status ? ob.status : null, as_of: ob ? (ob.as_of || (ob.batch && ob.batch.as_of) || null) : null }; });  // 상품 없음 등은 배치 기준 시각만 준다(tool_evidence not_found — D-16 실측)\nlet text = String((branch === 'rag' ? r.text : r.output) ?? '').replace(/-#\\s*/g, '').split(NOTICE).join('').trim();   // LLM 이 고지를 써도 중복 제거(D-11 3절 9)\nconst failed = !text || !!r.error || branch === 'unknown';\nconst marker = failed ? 'failed' : /\\[\\[NEED_HUMAN\\]\\]/.test(text) ? 'need_human' : /\\[\\[NO_EVIDENCE\\]\\]/.test(text) ? 'no_evidence' : null;\nif (marker) {\n  const msg = marker === 'failed' ? `${FAIL}\\n${HANDOFF}` : marker === 'need_human' ? HANDOFF : GIVEUP;\n  return [pack(`${msg}\\n-# ${REASON[marker]}`, { route_reason: marker, tool_calls, sources: [], clarify: null, handoff_reason: marker === 'need_human' ? 'need_human' : null, notice: null,\n    guardrail: { input: ig, output: 'not_applicable', regenerated: false }, generation: marker === 'failed' ? 'failed' : 'giveup' })];\n}\n// 출처 후보 — rag: 근거 묶기 순서([n] = 순번) · compound: search_rules 결과의 rank · db: 툴 결과 기준 시각(규정 출처 없음)\nlet pool = [];\nif (branch === 'rag' && g) pool = g.evidence.map((e, i) => ({ n: i + 1, ...e }));\nif (branch === 'compound') { const m = new Map();\n  for (const s of steps) if (s.action && s.action.tool === 'search_rules') { const ob = parse(s.observation); for (const x of (ob && ob.results) || []) if (x.above_threshold !== false) m.set(Number(x.rank), { n: Number(x.rank), ...x }); }\n  pool = [...m.values()]; }\n// 조항 ID 인용([KB-INS-01] · [KB-INS-01, KB-EXP-01]) → 검색 결과 순번 [n] 으로 바꾼다(2026-12-03 — compound 답변이 이 형식으로 인용해 출처 목록이 비던 결함). 검색 결과에 없는 조항 ID 는 지어낸 출처로 센다\nconst fakeIds = [];\ntext = text.replace(/\\[\\s*(KB-[A-Z]{2,4}-\\d{2}(?:\\s*[,·]\\s*KB-[A-Z]{2,4}-\\d{2})*)\\s*\\]/g, (all, ids) => ids.split(/\\s*[,·]\\s*/).map(id => {\n  const hit = pool.find(p => p.article_id === id); if (!hit) { fakeIds.push(id); return `[${id}]`; } return `[${hit.n}]`; }).join(''));\nconst rawCited = [...new Set([...text.matchAll(/\\[(\\d{1,2})\\]/g)].map(m => +m[1]))];\nconst cited = rawCited.filter(n => pool.some(p => p.n === n)).sort((a, b) => a - b);\nconst prep = $('분류 준비').isExecuted ? $('분류 준비').first().json : {};\nconst sourceText = [inp.message, $('[N-03] 입력 보정').first().json.message, prep.history_text || '', g ? (g.today || '') + ' ' + JSON.stringify(g.evidence || []) : new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10),\n  ...steps.map(s => typeof s.observation === 'string' ? s.observation : JSON.stringify(s.observation || ''))].join('\\n');\nconst reasons = guardCheck({ text, branch, pool, cited, rawCited, tool_calls, sourceText });\nif (reasons.length) {\n  return [pack(`${GIVEUP}\\n-# 사유: 답변 검사를 통과하지 못했습니다`, { route_reason: 'verify_failed', tool_calls, sources: [], clarify: null, handoff_reason: 'verify_failed', notice: null,\n    guardrail: { input: ig, output: 'fail', reasons, regenerated: false, blocked_answer: text.slice(0, 500) }, generation: 'blocked' })];\n}\nconst sources = cited.map(n => { const e = pool.find(p => p.n === n); return { n, kind: 'kb', doc: e.doc, doc_version: e.doc_version, article_id: e.article_id, article: e.article, title: e.title, para: e.para, chunk_id: e.chunk_id, score: e.score }; });\nfor (const t of tool_calls) if (t.tool && t.tool !== 'search_rules' && t.as_of) sources.push({ kind: 'erp', tool: t.tool, as_of: t.as_of });\nconst srcText = sources.filter(x => x.kind === 'kb').map(x => `[${x.n}] ${x.doc} ${x.doc_version} ${x.article} (${x.title})${x.para ? ' ' + CIRCLE[x.para - 1] : ''}`).join('\\n');\nlet answer = srcText ? `${text}\\n\\n출처\\n${srcText}` : text;\nconst tail = '\\n\\n-# ' + NOTICE;\nconst chunks = []; let rest = answer;\nwhile (rest.length && chunks.length < MAX_MSG) {\n  if (rest.length <= LIMIT - tail.length) { chunks.push(rest); rest = ''; break; }\n  let cut = rest.lastIndexOf('\\n', LIMIT); if (cut < LIMIT * 0.5) cut = LIMIT;\n  chunks.push(rest.slice(0, cut)); rest = rest.slice(cut).trimStart();\n}\nif (rest.length) { answer = GIVEUP; chunks.length = 0; chunks.push(GIVEUP); }\nchunks[chunks.length - 1] += tail;\n// 원문 보기(SCR-204 → SCR-205 · D-01 6.1 · 6.3절) — 인용한 규정 조항마다 버튼(button/neutral = style 2), 6건 이상이면 선택 메뉴 하나. 마지막 메시지에만(qna_main 이 붙인다)\nconst kb = sources.filter(x => x.kind === 'kb' && x.chunk_id);\nconst lbl = x => `원문 보기: ${x.doc} ${x.article}`.slice(0, 80);\nconst components = !kb.length ? [] : kb.length <= 5\n  ? [{ type: 1, components: kb.map(x => ({ type: 2, style: 2, label: lbl(x), custom_id: `src:${x.chunk_id}` })) }]\n  : [{ type: 1, components: [{ type: 3, custom_id: 'src:menu', placeholder: '원문 보기 ▾', options: kb.slice(0, 25).map(x => ({ label: lbl(x).slice(0, 100), value: String(x.chunk_id) })) }] }];\nreturn [{ json: { ...common, answer, tool_calls, sources, clarify: null, handoff_reason: null, notice: NOTICE,\n  guardrail: { input: ig, output: 'pass', regenerated: false }, generation: 'ok', discord_payload: { messages: chunks, components, allowed_mentions: { parse: [] } } } }];\n"
+        "jsCode": "// [N-09] 단일 출구 — 고지 · 출처 · 전송 형식 (G-A4). 모든 문의 답변이 여기를 지난다 — 경로가 무엇이든 같은 검사 · 같은 형식\n// 갈래: 고정 문구([N-12] faq · 되묻기 · [N-13] handoff) · rag([N-06] chainLlm) · db([N-07] Agent) · compound([N-08] Agent)\n// 표식 [[NO_EVIDENCE]] · [[NEED_HUMAN]] · 생성 실패 → D-11 7.2절 고정 문구(고지 없음). 출처 = 본문이 인용한 [n] 만(지어낸 출처 금지)\n// 출력 검사(F-044) — 생성 갈래에만. 탈락 → 재생성 없이 대체 답변 + 이관 사유 verify_failed(32단계 결정). 입력 검사 결과(F-043)는 [N-03] 의 input_guard\n// F-044 출력 검사(D-11 3절 1 · 2 · 3 · 4 · 7 · 8) — 생성 갈래(rag · db · compound) 답변에만. 검사 대상은 답변 본문(출처 목록 · 고지 붙이기 전)\n// 숫자 대조: 답변 속 수치 ⊂ 원본(질문 · 앞 대화 · 근거 본문 · 툴 결과 · 오늘 날짜). [n] 인용 번호 · ①② 는 수치로 보지 않는다\nconst textCheck = text => {   // 문장 규칙(REG-030 · 031 · 042 · 053) — 생성 답변과 되묻기 문구(분류 LLM 이 만든다)에 같이 쓴다\n  const reasons = [];\n  if (/반드시|확실히|틀림없이/.test(text)) reasons.push('예측 단정 표현(REG-030)');\n  if (/발주했|수정했|처리했|승인했|해 ?드리겠|해 ?드렸|해 ?드릴게|처리할게/.test(text)) reasons.push('권한 밖 행위 표현(REG-031)');\n  if (/최적|가장 좋은|무조건/.test(text)) reasons.push('평가 · 편향 표현(REG-042)');\n  if (/<@|<#|(?<!\\d)\\d{17,20}(?!\\d)/.test(text)) reasons.push('식별자 노출(REG-053)');\n  return reasons;\n};\nconst guardCheck = ({ text, branch, pool, cited, rawCited, tool_calls, sourceText }) => {\n  const reasons = textCheck(text);\n  const fake = rawCited.filter(n => !pool.some(p => p.n === n));\n  if (fake.length) reasons.push(`검색 결과에 없는 인용 [${fake.join('], [')}](REG-032)`);\n  if (fakeIds.length) reasons.push(`검색 결과에 없는 조항 인용 ${fakeIds.join(', ')}(REG-032)`);\n  if (branch === 'rag' && !cited.length) reasons.push('규정 답변에 인용 0건(REG-032)');\n  const norm = t => String(t).replace(/\\[\\d{1,2}\\]/g, ' ').replace(/(\\d),(?=\\d{3})/g, '$1');\n  const nums = t => (norm(t).match(/\\d+(?:\\.\\d+)?/g) || []).map(Number);\n  const own = nums(text);\n  if (own.length) {\n    const known = new Set(nums(sourceText));\n    const bad = [...new Set(own.filter(n => !known.has(n)))];\n    if (bad.length) reasons.push(`원본에 없는 수치 ${bad.slice(0, 5).join(', ')}(REG-033)`);\n    if (branch === 'db' && !tool_calls.some(t => t.as_of)) reasons.push('ERP 수치에 조회 기준 시각 없음(F-044 ②)');\n  }\n  return reasons;\n};\nconst NOTICE = 'AI 답변입니다. 근거 표기를 확인하세요.';\nconst FAIL = '답변을 만들지 못했습니다.';\nconst GIVEUP = '확인이 어렵습니다. 점주나 매장 관리자에게 직접 문의해 주세요.';\nconst HANDOFF = '이 질문은 직접 답하지 않습니다. 점주나 매장 관리자에게 직접 문의해 주세요.';\nconst REASON = { no_evidence: '사유: 근거를 찾지 못했습니다', need_human: '사유: 세무 · 법률 · 노무 판단이 필요한 질문입니다', failed: '사유: 답변을 만들지 못했습니다' };\nconst LIMIT = 2000, MAX_MSG = 3;\nconst CIRCLE = '①②③④⑤⑥⑦⑧⑨⑩';\nconst inp = $('문의 입력').first().json; const ig = ($('[N-03] 입력 보정').first().json.input_guard || {}).status || 'pass'; const rt = $('경로 확정').isExecuted ? $('경로 확정').first().json : { route: 'handoff', route_final: 'handoff', route_reason: 'ai_disabled', intent: null, targets: null };   // AI 꺼짐(킬 스위치)은 분류 전에 끝난다\nconst r = $input.first().json || {};\nconst ran = n => $(n).isExecuted;\nconst branch = (ran('[N-12] 고정 안내') || ran('[N-13] 이관') || ran('AI 꺼짐 안내')) ? 'fixed' : ran('[N-06] 답변 생성') ? 'rag' : ran('[N-07] 조회 에이전트') ? 'db' : ran('[N-08] 2단 질의 에이전트') ? 'compound' : 'unknown';\nconst g = ran('근거 묶기') ? $('근거 묶기').first().json : null;\nconst common = { route: rt.route_final === 'clarify' ? null : rt.route, route_reason: rt.route_reason || null, intent: rt.intent || null, targets: rt.targets || null,\n  thread_id: inp.thread_id ?? null, retrieval: g ? g.retrieval : null, usage: null };\nconst pack = (shown, extra) => ({ json: { ...common, answer: shown, discord_payload: { messages: [shown], allowed_mentions: { parse: [] } }, ...extra } });\nif (branch === 'fixed' && rt.route_final === 'clarify') {\n  const why = textCheck(String(r.answer || ''));\n  if (why.length) return [pack(`${HANDOFF}\\n-# 사유: 답변 검사를 통과하지 못했습니다`, { route_reason: 'verify_failed', tool_calls: [], sources: [], clarify: null, handoff_reason: 'verify_failed', notice: null,\n    guardrail: { input: ig, output: 'fail', reasons: why, regenerated: false, blocked_answer: String(r.answer || '').slice(0, 500) }, generation: 'blocked' })];\n}\nif (branch === 'fixed') {\n  return [pack(r.answer, { tool_calls: [], sources: [], clarify: r.clarify, handoff_reason: r.handoff_reason, notice: null,\n    guardrail: { input: ig, output: 'not_applicable', regenerated: false }, generation: rt.route_reason === 'classify_failed' ? 'failed' : 'ok' })];\n}\n// 툴 호출 기록 — Agent 의 intermediateSteps(툴 이름 · 인자 · 결과 요약). 결과는 출처 만들기에도 쓴다\nconst steps = Array.isArray(r.intermediateSteps) ? r.intermediateSteps : [];\nconst parse = o => { if (o && typeof o === 'object') return o; try { const v = JSON.parse(String(o)); return Array.isArray(v) ? v[0] : v; } catch { return null; } };\nconst tool_calls = steps.map(s => { const ob = parse(s.observation); return { tool: s.action && s.action.tool, args: s.action && s.action.toolInput, status: ob && ob.status ? ob.status : null, as_of: ob ? (ob.as_of || (ob.batch && ob.batch.as_of) || null) : null }; });  // 상품 없음 등은 배치 기준 시각만 준다(tool_evidence not_found — D-16 실측)\nlet text = String((branch === 'rag' ? r.text : r.output) ?? '').replace(/-#\\s*/g, '').split(NOTICE).join('').trim();   // LLM 이 고지를 써도 중복 제거(D-11 3절 9)\nconst failed = !text || !!r.error || branch === 'unknown';\nconst marker = failed ? 'failed' : /\\[\\[NEED_HUMAN\\]\\]/.test(text) ? 'need_human' : /\\[\\[NO_EVIDENCE\\]\\]/.test(text) ? 'no_evidence' : null;\nif (marker) {\n  const msg = marker === 'failed' ? `${FAIL}\\n${HANDOFF}` : marker === 'need_human' ? HANDOFF : GIVEUP;\n  return [pack(`${msg}\\n-# ${REASON[marker]}`, { route_reason: marker, tool_calls, sources: [], clarify: null, handoff_reason: marker === 'need_human' ? 'need_human' : null, notice: null,\n    guardrail: { input: ig, output: 'not_applicable', regenerated: false }, generation: marker === 'failed' ? 'failed' : 'giveup' })];\n}\n// 출처 후보 — rag: 근거 묶기 순서([n] = 순번) · compound: search_rules 결과의 rank · db: 툴 결과 기준 시각(규정 출처 없음)\nlet pool = [];\nif (branch === 'rag' && g) pool = g.evidence.map((e, i) => ({ n: i + 1, ...e }));\nif (branch === 'compound') { const m = new Map();\n  for (const s of steps) if (s.action && s.action.tool === 'search_rules') { const ob = parse(s.observation); for (const x of (ob && ob.results) || []) if (x.above_threshold !== false) { const k = String(x.chunk_id ?? `${x.article_id}:${x.para ?? ''}`); if (!m.has(k)) m.set(k, { n: m.size + 1, ...x }); } }\n  pool = [...m.values()]; }\n// 조항 ID 인용([KB-INS-01] · [KB-INS-01, KB-EXP-01]) → 검색 결과 순번 [n] 으로 바꾼다(2026-12-03 — compound 답변이 이 형식으로 인용해 출처 목록이 비던 결함). 검색 결과에 없는 조항 ID 는 지어낸 출처로 센다\nconst fakeIds = [];\ntext = text.replace(/\\[\\s*(KB-[A-Z]{2,4}-\\d{2}(?:\\s*[,·]\\s*KB-[A-Z]{2,4}-\\d{2})*)\\s*\\]/g, (all, ids) => ids.split(/\\s*[,·]\\s*/).map(id => {\n  const hit = pool.find(p => p.article_id === id); if (!hit) { fakeIds.push(id); return `[${id}]`; } return `[${hit.n}]`; }).join(''));\nconst rawCited = [...new Set([...text.matchAll(/\\[(\\d{1,2})\\]/g)].map(m => +m[1]))];\nconst cited = rawCited.filter(n => pool.some(p => p.n === n)).sort((a, b) => a - b);\nconst prep = $('분류 준비').isExecuted ? $('분류 준비').first().json : {};\nconst sourceText = [inp.message, $('[N-03] 입력 보정').first().json.message, prep.history_text || '', g ? (g.today || '') + ' ' + JSON.stringify(g.evidence || []) : new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10),\n  ...steps.map(s => typeof s.observation === 'string' ? s.observation : JSON.stringify(s.observation || ''))].join('\\n');\nconst reasons = guardCheck({ text, branch, pool, cited, rawCited, tool_calls, sourceText });\nif (reasons.length) {\n  return [pack(`${GIVEUP}\\n-# 사유: 답변 검사를 통과하지 못했습니다`, { route_reason: 'verify_failed', tool_calls, sources: [], clarify: null, handoff_reason: 'verify_failed', notice: null,\n    guardrail: { input: ig, output: 'fail', reasons, regenerated: false, blocked_answer: text.slice(0, 500) }, generation: 'blocked' })];\n}\nconst sources = cited.map(n => { const e = pool.find(p => p.n === n); return { n, kind: 'kb', doc: e.doc, doc_version: e.doc_version, article_id: e.article_id, article: e.article, title: e.title, para: e.para, chunk_id: e.chunk_id, score: e.score }; });\nfor (const t of tool_calls) if (t.tool && t.tool !== 'search_rules' && t.as_of) sources.push({ kind: 'erp', tool: t.tool, as_of: t.as_of });\nconst srcText = sources.filter(x => x.kind === 'kb').map(x => `[${x.n}] ${x.doc} ${x.doc_version} ${x.article} (${x.title})${x.para ? ' ' + CIRCLE[x.para - 1] : ''}`).join('\\n');\nlet answer = srcText ? `${text}\\n\\n출처\\n${srcText}` : text;\nconst tail = '\\n\\n-# ' + NOTICE;\nconst chunks = []; let rest = answer;\nwhile (rest.length && chunks.length < MAX_MSG) {\n  const L = LIMIT - tail.length;   // 고지 꼬리를 붙여도 Discord 2000자 안\n  if (rest.length <= L) { chunks.push(rest); rest = ''; break; }\n  let cut = rest.lastIndexOf('\\n', L); if (cut < L * 0.5) cut = L;\n  chunks.push(rest.slice(0, cut)); rest = rest.slice(cut).trimStart();\n}\nif (rest.length) return [pack(`${GIVEUP}\\n-# 사유: 답변이 너무 깁니다`, { route_reason: 'too_long', tool_calls, sources: [], clarify: null, handoff_reason: null, notice: null,\n  guardrail: { input: ig, output: 'pass', regenerated: false }, generation: 'giveup' })];\nchunks[chunks.length - 1] += tail;\n// 원문 보기(SCR-204 → SCR-205 · D-01 6.1 · 6.3절) — 인용한 규정 조항마다 버튼(button/neutral = style 2), 6건 이상이면 선택 메뉴 하나. 마지막 메시지에만(qna_main 이 붙인다)\nconst kb = sources.filter(x => x.kind === 'kb' && x.chunk_id);\nconst lbl = x => `원문 보기: ${x.doc} ${x.article}`.slice(0, 80);\nconst components = !kb.length ? [] : kb.length <= 5\n  ? [{ type: 1, components: kb.map(x => ({ type: 2, style: 2, label: lbl(x), custom_id: `src:${x.chunk_id}` })) }]\n  : [{ type: 1, components: [{ type: 3, custom_id: 'src:menu', placeholder: '원문 보기 ▾', options: kb.slice(0, 25).map(x => ({ label: lbl(x).slice(0, 100), value: String(x.chunk_id) })) }] }];\nreturn [{ json: { ...common, answer, tool_calls, sources, clarify: null, handoff_reason: null, notice: NOTICE,\n  guardrail: { input: ig, output: 'pass', regenerated: false }, generation: 'ok', discord_payload: { messages: chunks, components, allowed_mentions: { parse: [] } } } }];\n"
       },
       "name": "[N-09] 출구 — 고지 · 전송 형식",
       "type": "n8n-nodes-base.code",
@@ -1015,7 +1016,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "WITH ins AS (INSERT INTO qna_turn (session_id, request_id, turn_no, asked_by, question, answer, route, route_reason, targets, clarify, handoff_reason, sources, tool_calls, guardrail, generation, n8n_execution_id)  SELECT $1::text, $2::text, coalesce((SELECT max(turn_no) FROM qna_turn WHERE session_id = $1::text), 0) + 1, $3::text, $4::text, $5::text, nullif($6::text, ''), nullif($7::text, ''),  nullif($8::text, 'null')::jsonb, nullif($9::text, 'null')::jsonb, nullif($10::text, ''), $11::jsonb, $12::jsonb, $13::jsonb, $14::text, $15::text  WHERE $1::text <> '' AND $2::text <> '' AND EXISTS (SELECT 1 FROM qna_session WHERE session_id = $1::text) ON CONFLICT (request_id) DO NOTHING RETURNING session_id) UPDATE qna_session SET turn_count = turn_count + 1, last_turn_at = now() WHERE session_id = (SELECT session_id FROM ins) RETURNING turn_count;",
+        "query": "WITH s AS (UPDATE qna_session SET turn_count = turn_count + 1, last_turn_at = now() WHERE session_id = $1::text AND $1::text <> '' AND $2::text <> '' AND NOT EXISTS (SELECT 1 FROM qna_turn WHERE request_id = $2::text) RETURNING turn_count) INSERT INTO qna_turn (session_id, request_id, turn_no, asked_by, question, answer, route, route_reason, targets, clarify, handoff_reason, sources, tool_calls, guardrail, generation, n8n_execution_id) SELECT $1::text, $2::text, s.turn_count, $3::text, $4::text, $5::text, nullif($6::text, ''), nullif($7::text, ''), nullif($8::text, 'null')::jsonb, nullif($9::text, 'null')::jsonb, nullif($10::text, ''), $11::jsonb, $12::jsonb, $13::jsonb, $14::text, $15::text FROM s ON CONFLICT (request_id) DO NOTHING RETURNING turn_no AS turn_count;",
         "options": {
           "queryReplacement": "={{ [ $('문의 입력').first().json.thread_id || '', $('문의 입력').first().json.request_id || '', $('문의 입력').first().json.user_id || '', $('[N-03] 입력 보정').first().json.message, $json.answer || '', $json.route || '', $json.route_reason || '', JSON.stringify($json.targets ?? null), JSON.stringify($json.clarify ?? null), $json.handoff_reason || '', JSON.stringify($json.sources || []), JSON.stringify($json.tool_calls || []), JSON.stringify($json.guardrail || {}), $json.generation || 'ok', $execution.id ] }}"
         }
@@ -1047,6 +1048,158 @@
         0
       ],
       "id": "73000000-0000-4000-8000-000000000031"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT coalesce((SELECT (value #>> '{}')::boolean FROM policy_setting WHERE category_id = 0 AND item = 'ai_enabled'), (SELECT (default_value #>> '{}')::boolean FROM policy_item WHERE item = 'ai_enabled'), true) AS ai_enabled;",
+        "options": {}
+      },
+      "name": "AI 사용 확인",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        260,
+        220
+      ],
+      "id": "73000000-0000-4000-8000-0000000000b1",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "킬 스위치(D-12 8.2절) — policy_setting(매장) → policy_item 기본값. 조회 실패는 켜짐으로 본다(문의를 막지 않는다)"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.ai_enabled === false ? 1 : 0 }}"
+      },
+      "name": "AI 사용 가르기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        420,
+        220
+      ],
+      "id": "73000000-0000-4000-8000-0000000000b2",
+      "notes": "0 켜짐(이력 복원) · 1 꺼짐(고정 문구)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// AI 꺼짐 안내 — 킬 스위치가 꺼져 있으면 LLM 을 부르지 않고 D-12 8.2절 문구로 끝낸다(출구 [N-09] 는 고정 문구 갈래로 지난다)\nreturn [{ json: { fixed: true, answer: '현재 AI 답변을 일시 중지했습니다. 점주나 매장 관리자에게 직접 문의해 주세요.', route: 'handoff', route_final: 'handoff', route_reason: 'ai_disabled', intent: null, targets: null, clarify: null, handoff_reason: null } }];"
+      },
+      "name": "AI 꺼짐 안내",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        620,
+        380
+      ],
+      "id": "73000000-0000-4000-8000-0000000000b3"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 시작 준비: 업무 식별자만 뽑는다. 원문 메시지 · 키는 남기지 않는다(산출물 양식 6절)\nconst j = $json || {};\nconst b = (j.body && typeof j.body === 'object') ? j.body : {};\nlet ref_kind = '', ref_id = '';\nfor (const k of [\"batch_id\", \"ar_id\", \"session_id\", \"request_id\", \"close_date\", \"run_id\"]) {\n  const v = j[k] ?? b[k];\n  if (v !== undefined && v !== null && v !== '' && typeof v !== 'object') { ref_kind = k; ref_id = String(v).slice(0, 80); break; }\n}\nreturn { json: { flow: \"qna\", workflow_key: \"qna_core\", workflow_name: String($workflow.name || ''),\n  execution_id: String($execution.id), mode: \"subworkflow\" + ($execution.mode === 'test' ? ':test' : ''), ref_kind, ref_id,\n  items: $(\"문의 입력\").all().length } };"
+      },
+      "id": "log-qna_core-sprep",
+      "name": "[LOG] 시작 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, items)\n  SELECT $1::text, '시작', 'start', $2::text, $3::text, $4::text, NULLIF($5::text, ''), 'system', NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int\n  WHERE NOT EXISTS (SELECT 1 FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작')\n  RETURNING id)\nSELECT count(*)::int AS logged FROM ins;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.workflow_name, $json.mode, $json.ref_kind, $json.ref_id, $json.items ] }}"
+        }
+      },
+      "id": "log-qna_core-slog",
+      "name": "[LOG] 시작 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패(DB 장애)는 흐름을 멈추지 않는다 · 시작 한 줄(sql/07_exec_log.sql). 항목마다 돌지만 행은 실행당 1줄"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 입력 복원: 시작 기록(Postgres)의 출력 대신 트리거 항목을 그대로 다음 노드에 넘긴다 (항목 짝 유지)\nconst it = $(\"문의 입력\").item;\nreturn it.binary ? { json: it.json, binary: it.binary } : { json: it.json };"
+      },
+      "id": "log-qna_core-sres",
+      "name": "[LOG] 입력 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 종료 준비: 출구 출력에서 결과 코드 · 상태 · 오류 코드만 뽑는다\nconst out = $input.all();\nconst j = (out[0] && out[0].json) || {};\nconst pick = (v, n) => (v === undefined || v === null || typeof v === 'object') ? '' : String(v).slice(0, n);\nconst SECRET_RE = new RegExp(['s' + 'k-[A-Za-z0-9_-]{8,}', 'ey' + 'JhbGci[A-Za-z0-9_.-]*', 'gh[pousr]_[A-Za-z0-9]{10,}', 'post' + 'gres(?:ql)?:[^ ]+', 'Bearer +[A-Za-z0-9._-]+', 'Bot +[A-Za-z0-9._-]{20,}'].join('|'), 'g');\nconst eo = j.error ?? (j.body && typeof j.body === 'object' ? j.body.error : undefined);   // 웹훅 응답은 body.error\nconst e = (eo && typeof eo === 'object') ? (eo.code || eo.message) : eo;\nconst result = pick(j.result ?? j.outcome ?? j.verdict ?? j.code ?? (j.ok === true ? 'ok' : j.ok === false ? 'not_ok' : ''), 60);\nreturn [{ json: { flow: \"qna\", workflow_key: \"qna_core\", actor: \"llm\", execution_id: String($execution.id),\n  result, status_to: pick(j.status, 40), error_code: pick(e, 200).replace(SECRET_RE, '[가림]').slice(0, 120), items: out.length } }];"
+      },
+      "id": "log-qna_core-eprep",
+      "name": "[LOG] 종료 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, result, status_to, error_code, items, duration_ms)\nSELECT $1::text, '종료', 'ok', $2::text, $3::text, s.workflow_name, s.mode, $4::text, s.ref_kind, s.ref_id,\n       NULLIF($5::text, ''), NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int,\n       CASE WHEN s.created_at IS NULL THEN NULL ELSE (extract(epoch FROM clock_timestamp() - s.created_at) * 1000)::int END\nFROM (SELECT 1) one\nLEFT JOIN LATERAL (SELECT * FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작' ORDER BY id LIMIT 1) s ON true\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.actor, $json.result, $json.status_to, $json.error_code, $json.items ] }}"
+        }
+      },
+      "id": "log-qna_core-elog",
+      "name": "[LOG] 종료 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3520,
+        260
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패는 흐름을 멈추지 않는다 · 종료 한 줄 · 처리시간(시작 기록부터 ms)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 출구 복원: 원래 출구의 출력을 그대로 돌려준다 (서브워크플로우 반환값 · 웹훅 응답 유지)\nreturn $(\"처리 끝\").all().map(it => it.binary ? { json: it.json, binary: it.binary } : { json: it.json });"
+      },
+      "id": "log-qna_core-eres",
+      "name": "[LOG] 출구 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        260
+      ]
     }
   ],
   "connections": {
@@ -1054,7 +1207,7 @@
       "main": [
         [
           {
-            "node": "[N-03] 입력 보정",
+            "node": "[LOG] 시작 준비",
             "type": "main",
             "index": 0
           }
@@ -1065,7 +1218,7 @@
       "main": [
         [
           {
-            "node": "이력 복원",
+            "node": "AI 사용 확인",
             "type": "main",
             "index": 0
           }
@@ -1455,6 +1608,112 @@
           {
             "node": "[N-08] 2단 질의 에이전트",
             "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI 사용 확인": {
+      "main": [
+        [
+          {
+            "node": "AI 사용 가르기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI 사용 가르기": {
+      "main": [
+        [
+          {
+            "node": "이력 복원",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI 꺼짐 안내",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI 꺼짐 안내": {
+      "main": [
+        [
+          {
+            "node": "경로 모음",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 입력 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 입력 복원": {
+      "main": [
+        [
+          {
+            "node": "[N-03] 입력 보정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "처리 끝": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 출구 복원",
+            "type": "main",
             "index": 0
           }
         ]
