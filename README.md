@@ -1,5 +1,7 @@
 # 편AI점
 
+![편AI점 로고 · AI 편의점 운영과 ERP 자동화](docs/assets/pyeonaijump-sign.gif)
+
 [제품 요구사항](docs/PRD.md) · [기능 요구사항](docs/FRD.md)
 
 Odoo와 n8n으로 가상 편의점의 판매·재고·발주 업무를 자동화하는 팀 프로젝트입니다.
