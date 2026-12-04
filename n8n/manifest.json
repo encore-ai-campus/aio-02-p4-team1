@@ -386,6 +386,39 @@
         "prod"
       ],
       "activate": true
+    },
+    {
+      "key": "tool_food_social_trend",
+      "name": "툴 · 소셜 음식 트렌드 (tool_food_social_trend)",
+      "file": "workflows/src/tool_food_social_trend.json",
+      "role": "tool",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "periodic_report",
+      "name": "주간 · 월간 이메일 보고서 (periodic_report)",
+      "file": "workflows/src/periodic_report.json",
+      "role": "agent",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": false
+    },
+    {
+      "key": "periodic_report_schedule",
+      "name": "정기 보고 (periodic_report_schedule)",
+      "file": "workflows/src/periodic_report_schedule.json",
+      "role": "main",
+      "envs": [
+        "dev",
+        "prod"
+      ],
+      "activate": true
     }
   ]
 }

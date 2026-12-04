@@ -1,87 +1,47 @@
 {
-  "name": "[편AI점] 주간·월간 이메일 보고서 (periodic_report)",
+  "name": "주간 · 월간 이메일 보고서 (periodic_report)",
   "nodes": [
     {
-      "parameters": {},
-      "id": "period-report-1",
-      "name": "수동 실행",
-      "type": "n8n-nodes-base.manualTrigger",
-      "typeVersion": 1,
-      "position": [0, 0]
-    },
-    {
       "parameters": {
-        "jsCode": "return [{json:{kind:'weekly',start:'',last:'',send:false}}];"
-      },
-      "id": "period-report-2",
-      "name": "테스트 입력",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [220, 0]
-    },
-    {
-      "parameters": {
-        "rule": {
-          "interval": [
+        "workflowInputs": {
+          "values": [
             {
-              "field": "cronExpression",
-              "expression": "0 9 * * 1"
+              "name": "kind"
+            },
+            {
+              "name": "start"
+            },
+            {
+              "name": "last"
+            },
+            {
+              "name": "send"
             }
           ]
         }
       },
-      "id": "period-report-3",
-      "name": "주간 예약",
-      "type": "n8n-nodes-base.scheduleTrigger",
-      "typeVersion": 1.2,
-      "position": [0, 200]
+      "name": "보고 요청",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        200
+      ],
+      "id": "7febd72f-ef83-4606-9026-4f894d2ff6df",
+      "notes": "periodic_report_schedule 가 부른다. kind = weekly · monthly, start · last 를 비우면 직전 완료 기간, send = true 일 때만 메일 · Discord 발송"
     },
     {
       "parameters": {
-        "jsCode": "return [{json:{kind:'weekly',send:true}}];"
-      },
-      "id": "period-report-4",
-      "name": "주간 입력",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [220, 200]
-    },
-    {
-      "parameters": {
-        "rule": {
-          "interval": [
-            {
-              "field": "cronExpression",
-              "expression": "0 9 1 * *"
-            }
-          ]
-        }
-      },
-      "id": "period-report-5",
-      "name": "월간 예약",
-      "type": "n8n-nodes-base.scheduleTrigger",
-      "typeVersion": 1.2,
-      "position": [0, 400]
-    },
-    {
-      "parameters": {
-        "jsCode": "return [{json:{kind:'monthly',send:true}}];"
-      },
-      "id": "period-report-6",
-      "name": "월간 입력",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [220, 400]
-    },
-    {
-      "parameters": {
-        "jsCode": "const j=$input.first().json||{};\nconst cfg={odoo_url:'http://erpilot-team-web-1:8069',odoo_db:'erpilot_demo',company_id:1,email_to:'',discord_channel_id:'',social_workflow_id:'',expected_products:720,max_rows:100000,product_domain:[['active','=',true],['sale_ok','=',true],['available_in_pos','=',true]]};\nconst iso=d=>d.toISOString().slice(0,10),parse=s=>{if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(s)))throw Error('날짜는 YYYY-MM-DD');const d=new Date(s+'T00:00:00Z');if(!Number.isFinite(+d)||iso(d)!==s)throw Error('실제 날짜를 입력하세요.');return d;};\nconst today=parse(iso(new Date(Date.now()+32400000))),kind=j.kind==='monthly'?'monthly':'weekly';\nlet start,last,end,prev;\nif(j.start||j.last){if(!j.start||!j.last)throw Error('start와 last를 함께 입력하세요.');start=parse(j.start);last=parse(j.last);end=new Date(+last+86400000);\n if(kind==='weekly'&&(+end-start)!==604800000)throw Error('주간은 7일이어야 합니다.');\n if(kind==='monthly'&&(start.getUTCDate()!==1||end.getUTCDate()!==1||+end!==Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,1)))throw Error('월간은 달 전체를 입력하세요.');\n}else if(kind==='monthly'){end=new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),1));start=new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth()-1,1));last=new Date(+end-86400000);}\nelse{end=new Date(+today-((today.getUTCDay()+6)%7)*86400000);start=new Date(+end-604800000);last=new Date(+end-86400000);}\nif(end>today)throw Error('완료된 기간만 보고할 수 있습니다.');\nprev=kind==='monthly'?new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()-1,1)):new Date(+start-604800000);\nif(!Number.isInteger(cfg.company_id)||cfg.company_id<1)throw Error('회사 ID를 입력하세요.');\nconst send=j.send===true||j.send==='true';\nif(send&&(!cfg.email_to||!cfg.discord_channel_id))throw Error('보고 설정에서 수신 이메일과 Discord 채널 ID를 입력하세요.');\nif(kind==='weekly'&&!cfg.social_workflow_id)throw Error('보고 설정에서 외부 소셜 워크플로우 ID를 입력하세요.');\nconst utc=d=>new Date(+d-32400000).toISOString().slice(0,19).replace('T',' ');\nconst domain=[['company_id','=',cfg.company_id],['state','in',['paid','done','invoiced']],['date_order','>=',utc(prev)],['date_order','<',utc(end)]];\nconst line_domain=domain.map(([k,op,v])=>['order_id.'+k,op,v]);\nreturn [{json:{cfg,kind,start:iso(start),last:iso(last),end:iso(end),prev:iso(prev),days:(end-start)/86400000,send,domain,line_domain,context:{allowed_company_ids:[cfg.company_id],tz:'Asia/Seoul'}}}];"
+        "jsCode": "const j=$input.first().json||{};\nconst cfg={odoo_url:'@@VAR:ODOO_URL@@',odoo_db:'@@VAR:ODOO_DB@@',company_id:Number('@@VAR:ODOO_COMPANY_ID@@'),email_to:'@@VAR:REPORT_EMAIL_TO@@',discord_channel_id:'@@VAR:REPORT_CHANNEL_ID@@',expected_products:720,max_rows:100000,product_domain:[['active','=',true],['sale_ok','=',true],['available_in_pos','=',true],['is_storable','=',true]]};\nconst iso=d=>d.toISOString().slice(0,10),parse=s=>{if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(s)))throw Error('날짜는 YYYY-MM-DD');const d=new Date(s+'T00:00:00Z');if(!Number.isFinite(+d)||iso(d)!==s)throw Error('실제 날짜를 입력하세요.');return d;};\nconst today=parse(iso(new Date(Date.now()+32400000))),kind=j.kind==='monthly'?'monthly':'weekly';\nlet start,last,end,prev;\nif(j.start||j.last){if(!j.start||!j.last)throw Error('start와 last를 함께 입력하세요.');start=parse(j.start);last=parse(j.last);end=new Date(+last+86400000);\n if(kind==='weekly'&&(+end-start)!==604800000)throw Error('주간은 7일이어야 합니다.');\n if(kind==='monthly'&&(start.getUTCDate()!==1||end.getUTCDate()!==1||+end!==Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,1)))throw Error('월간은 달 전체를 입력하세요.');\n}else if(kind==='monthly'){end=new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),1));start=new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth()-1,1));last=new Date(+end-86400000);}\nelse{end=new Date(+today-((today.getUTCDay()+6)%7)*86400000);start=new Date(+end-604800000);last=new Date(+end-86400000);}\nif(end>today)throw Error('완료된 기간만 보고할 수 있습니다.');\nprev=kind==='monthly'?new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()-1,1)):new Date(+start-604800000);\nif(!Number.isInteger(cfg.company_id)||cfg.company_id<1)throw Error('회사 ID를 입력하세요.');\nconst send=j.send===true||j.send==='true';\nif(send&&(!cfg.email_to||!cfg.discord_channel_id))throw Error('n8n/env/<env>.json vars 의 REPORT_EMAIL_TO · REPORT_CHANNEL_ID 를 채우세요.');\nconst utc=d=>new Date(+d-32400000).toISOString().slice(0,19).replace('T',' ');\nconst domain=[['company_id','=',cfg.company_id],['state','in',['paid','done','invoiced']],['date_order','>=',utc(prev)],['date_order','<',utc(end)]];\nconst line_domain=domain.map(([k,op,v])=>['order_id.'+k,op,v]);\nreturn [{json:{cfg,kind,start:iso(start),last:iso(last),end:iso(end),prev:iso(prev),days:(end-start)/86400000,send,domain,line_domain,context:{allowed_company_ids:[cfg.company_id],tz:'Asia/Seoul'}}}];"
       },
       "id": "period-report-7",
       "name": "보고 설정",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [440, 200]
+      "position": [
+        440,
+        200
+      ]
     },
     {
       "parameters": {
@@ -115,8 +75,14 @@
       "name": "회사 조회",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [660, 200],
-      "notes": "Odoo - dev Header Auth credential 선택"
+      "position": [
+        660,
+        200
+      ],
+      "notes": "Odoo - dev Header Auth credential 선택",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      }
     },
     {
       "parameters": {
@@ -150,8 +116,14 @@
       "name": "통화 조회",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [880, 200],
-      "notes": "Odoo - dev Header Auth credential 선택"
+      "position": [
+        880,
+        200
+      ],
+      "notes": "Odoo - dev Header Auth credential 선택",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      }
     },
     {
       "parameters": {
@@ -185,8 +157,14 @@
       "name": "주문 조회",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1100, 200],
-      "notes": "Odoo - dev Header Auth credential 선택"
+      "position": [
+        1100,
+        200
+      ],
+      "notes": "Odoo - dev Header Auth credential 선택",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      }
     },
     {
       "parameters": {
@@ -220,8 +198,14 @@
       "name": "판매줄 조회",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1320, 200],
-      "notes": "Odoo - dev Header Auth credential 선택"
+      "position": [
+        1320,
+        200
+      ],
+      "notes": "Odoo - dev Header Auth credential 선택",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      }
     },
     {
       "parameters": {
@@ -255,8 +239,14 @@
       "name": "판매 대상 조회",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1540, 200],
-      "notes": "Odoo - dev 선택. 기본 조건은 활성·판매 가능·POS 판매 가능 상품입니다. 실제 ERPilot 720종 조건과 일치하는지 확인하세요."
+      "position": [
+        1540,
+        200
+      ],
+      "notes": "Odoo - dev 선택. 기본 조건은 활성·판매 가능·POS 판매 가능 상품입니다. 실제 ERPilot 720종 조건과 일치하는지 확인하세요.",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      }
     },
     {
       "parameters": {
@@ -290,18 +280,27 @@
       "name": "분류 조회",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1760, 200],
-      "notes": "Odoo - dev Header Auth credential 선택"
+      "position": [
+        1760,
+        200
+      ],
+      "notes": "Odoo - dev Header Auth credential 선택",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:odoo@@"
+      }
     },
     {
       "parameters": {
-        "jsCode": "const p=$('보고 설정').first().json;\nconst get=name=>{const r=$(name).first().json;let b=r.body??r;if(typeof b==='string')b=JSON.parse(b);if(r.error||Number(r.statusCode||200)>=400||!Array.isArray(b))throw Error(name+' 조회 실패: '+JSON.stringify(b).slice(0,250));return b;};\nconst company=get('회사 조회'),currency=get('통화 조회'),orders=get('주문 조회'),lines=get('판매줄 조회'),products=get('판매 대상 조회'),categories=get('분류 조회');\nif(company.length!==1||company[0].id!==p.cfg.company_id||currency.length!==1||currency[0].name!=='KRW')throw Error('회사·KRW 통화를 확인하세요.');\nfor(const [name,rows] of [['주문',orders],['판매줄',lines],['상품',products],['분류',categories]])if(rows.length>=p.cfg.max_rows)throw Error(name+' 조회 상한에 도달했습니다. 일부 자료로 발행하지 않습니다.');\nif(p.cfg.expected_products&&products.length!==p.cfg.expected_products)throw Error('판매 대상이 '+products.length+'종입니다. 보고 설정의 product_domain을 실제 ERPilot 판매 대상 조건으로 맞추세요. 기대값 '+p.cfg.expected_products+'종');\nconst num=(x,key)=>{if(typeof x!=='number'||!Number.isFinite(x))throw Error(key+' 숫자 누락');return x;};\nconst date=s=>{if(typeof s!=='string')throw Error('주문 날짜 누락');const t=Date.parse(s.replace(' ','T')+(s.endsWith('Z')?'':'Z'));if(!Number.isFinite(t))throw Error('주문 날짜 오류');return new Date(t+32400000).toISOString();};\nconst om=new Map(),pm=new Map(products.map(x=>[x.id,x])),cm=new Map(categories.map(x=>[x.id,x.name]));\nconst daily={},bins=Array(12).fill(0),prevBins=Array(12).fill(0),currentMap=new Map(),previousMap=new Map();\nlet sales=0,previous=0,orderCount=0,previousOrderCount=0;\nfor(const o of orders){if(om.has(o.id))throw Error('중복 주문');const t=date(o.date_order),d=t.slice(0,10),v=num(o.amount_total,'주문 합계')-num(o.amount_tax,'주문 세금');\n if(d<p.prev||d>=p.end)throw Error('기간 밖 주문');\n const cur=d>=p.start;om.set(o.id,{...o,t,d,cur});const h=Number(t.slice(11,13));if(cur){sales+=v;orderCount++;daily[d]=(daily[d]||0)+v;bins[Math.floor(h/2)]+=v;}else{previous+=v;previousOrderCount++;prevBins[Math.floor(h/2)]+=v;}\n}\nconst catCurrent=new Map(),catPrevious=new Map();let currentLineSales=0,previousLineSales=0;\nfor(const l of lines){const oid=Array.isArray(l.order_id)?l.order_id[0]:l.order_id,o=om.get(oid);if(!o)throw Error('주문과 판매줄 조회 결과 불일치. 다시 조회하세요.');\n const id=l.product_id?.[0];if(!id)throw Error('판매줄 상품 누락');const qty=num(l.qty,'수량'),amount=num(l.price_subtotal,'판매줄 매출');\n const map=o.cur?currentMap:previousMap;let r=map.get(id);if(!r){r={id,name:l.product_id[1]||pm.get(id)?.display_name||String(id),qty:0,sales:0,hours:Array(12).fill(0),dates:{}};map.set(id,r);}\n r.qty+=qty;r.sales+=amount;r.hours[Math.floor(Number(o.t.slice(11,13))/2)]+=qty;r.dates[o.d]=(r.dates[o.d]||0)+qty;\n const prod=pm.get(id),cats=prod?.pos_categ_ids||[],cid=cats.length?Math.min(...cats):0,label=cid?(cm.get(cid)||'분류 확인 불가'):(prod?'미분류':'현재 판매목록 외 상품');\n const target=o.cur?catCurrent:catPrevious;target.set(label,(target.get(label)||0)+amount);\n if(o.cur)currentLineSales+=amount;else previousLineSales+=amount;\n}\nif(Math.abs(sales-currentLineSales)>Math.max(10,orderCount*0.01)||Math.abs(previous-previousLineSales)>Math.max(10,previousOrderCount*0.01))throw Error('주문/판매줄 세전 매출 불일치. 조회 도중 변경 또는 반올림·별도 조정 여부를 확인하세요.');\nconst days=[];for(let t=Date.parse(p.start+'T00:00:00Z');t<Date.parse(p.end+'T00:00:00Z');t+=86400000){const d=new Date(t).toISOString().slice(0,10);days.push({date:d,value:daily[d]||0});}\nconst rank=map=>[...map.values()].filter(r=>r.qty>0).sort((a,b)=>b.qty-a.qty||b.sales-a.sales||a.id-b.id);\nconst prevRanks=new Map(rank(previousMap).map((r,i)=>[r.id,i+1])),ranked=rank(currentMap);\nconst time=i=>String(i*2).padStart(2,'0')+'–'+String((i+1)*2).padStart(2,'0')+'시';\nconst top=ranked.slice(0,5).map((r,i)=>{const mx=Math.max(...r.hours);return {...r,rank:i+1,previous_rank:prevRanks.get(r.id)||null,rank_change:prevRanks.has(r.id)?prevRanks.get(r.id)-(i+1):null,peak:r.hours.map((v,i)=>v===mx&&v>0?time(i):null).filter(Boolean).join(' · '),sale_days:Object.values(r.dates).filter(v=>v>0).length};});\nconst low=products.map(prod=>{const r=currentMap.get(prod.id);return {id:prod.id,code:prod.default_code||'',name:prod.display_name,qty:r?.qty||0,sales:r?.sales||0,sale_days:r?Object.values(r.dates).filter(v=>v>0).length:0};}).sort((a,b)=>a.qty-b.qty||a.sale_days-b.sale_days||a.id-b.id).slice(0,5);\nconst cats=[...catCurrent].map(([name,value])=>({name,value,previous:catPrevious.get(name)||0,delta:value-(catPrevious.get(name)||0),share:sales>0?value/sales*100:null})).sort((a,b)=>b.value-a.value);\nconst weeks=[];for(const d of days){const dt=new Date(d.date+'T00:00:00Z'),m=new Date(+dt-((dt.getUTCDay()+6)%7)*86400000).toISOString().slice(0,10);let w=weeks.find(x=>x.key===m);if(!w){w={key:m,start:d.date,last:d.date,value:0,days:0};weeks.push(w);}w.last=d.date;w.value+=d.value;w.days++;}\nconst peakIndex=bins.indexOf(Math.max(...bins));\nreturn [{json:{...p,company_name:company[0].name,sales,previous,previous_available:previousOrderCount>0,change:previousOrderCount>0&&previous>0?(sales-previous)/previous*100:null,order_count:orderCount,qty:[...currentMap.values()].reduce((s,r)=>s+r.qty,0),peak:sales>0?time(peakIndex):'판매 없음',days_data:days,bins:bins.map((value,i)=>({name:time(i),value})),categories:cats,weeks,top,low,product_count:products.length,trend_html:null}}];"
+        "jsCode": "const p=$('보고 설정').first().json;\nconst get=name=>{const r=$(name).first().json;let b=r.body??r;if(typeof b==='string')b=JSON.parse(b);if(r.error||Number(r.statusCode||200)>=400||!Array.isArray(b))throw Error(name+' 조회 실패: '+JSON.stringify(b).slice(0,250));return b;};\nconst company=get('회사 조회'),currency=get('통화 조회'),orders=get('주문 조회'),lines=get('판매줄 조회'),products=get('판매 대상 조회'),categories=get('분류 조회');\nif(company.length!==1||company[0].id!==p.cfg.company_id||currency.length!==1||currency[0].name!=='KRW')throw Error('회사·KRW 통화를 확인하세요.');\nfor(const [name,rows] of [['주문',orders],['판매줄',lines],['상품',products],['분류',categories]])if(rows.length>=p.cfg.max_rows)throw Error(name+' 조회 상한에 도달했습니다. 일부 자료로 발행하지 않습니다.');\nif(p.cfg.expected_products&&products.length!==p.cfg.expected_products)throw Error('판매 대상이 '+products.length+'종입니다. 보고 설정의 product_domain을 실제 ERPilot 판매 대상 조건으로 맞추세요. 기대값 '+p.cfg.expected_products+'종');\n// 모의 판매 대체 — 모의 판매 기간의 날짜는 Odoo 주문 · 판매줄을 버리고 mock_pos_sale 로 바꾼다(발주 엔진 TOOL-101 과 같은 규칙)\n// 세전 = round(판매가 / 1.1) — 팀 CSV 의 supply_amount_krw 와 같은 식(31,645줄 전부 일치, 부가세 10%). 모의 주문 = 날짜 x 시각 묶음이라 영수증 건수가 아니다\nconst mk=$('모의 판매 조회').first().json.mock;\nlet ordersAll=orders,linesAll=lines,mockInfo=null,mockLines=0;\nif(mk&&Array.isArray(mk.rows)){\n mockInfo={source:mk.source,from:mk.from,to:mk.to,sha256:mk.sha256};\n const kd=s=>new Date(Date.parse(String(s).replace(' ','T')+'Z')+32400000).toISOString().slice(0,10);\n const drop=new Set(orders.filter(o=>{const d=kd(o.date_order);return d>=mk.from&&d<=mk.to;}).map(o=>o.id));\n ordersAll=orders.filter(o=>!drop.has(o.id));\n linesAll=lines.filter(l=>!drop.has(Array.isArray(l.order_id)?l.order_id[0]:l.order_id));\n const byCode=new Map(products.map(x=>[x.default_code,x])),mo=new Map();\n for(const r of mk.rows){const ref=r[0],kst=r[1],code=r[2],qty=Number(r[3]),price=Number(r[4]),id='M:'+ref;\n  if(!Number.isFinite(qty)||!Number.isFinite(price))throw Error('모의 판매 수량 · 단가 오류: '+ref);\n  let o=mo.get(id);if(!o){o={id,date_order:new Date(Date.parse(kst+'Z')-32400000).toISOString().slice(0,19).replace('T',' '),amount_total:0,amount_tax:0};mo.set(id,o);}\n  const gross=qty*price,net=Math.round(gross/1.1);o.amount_total+=gross;o.amount_tax+=gross-net;\n  const prod=byCode.get(code);linesAll.push({order_id:[id],product_id:[prod?prod.id:'C:'+code,prod?prod.display_name:code],qty,price_subtotal:net});mockLines++;}\n ordersAll=ordersAll.concat([...mo.values()]);\n}\nconst num=(x,key)=>{if(typeof x!=='number'||!Number.isFinite(x))throw Error(key+' 숫자 누락');return x;};\nconst date=s=>{if(typeof s!=='string')throw Error('주문 날짜 누락');const t=Date.parse(s.replace(' ','T')+(s.endsWith('Z')?'':'Z'));if(!Number.isFinite(t))throw Error('주문 날짜 오류');return new Date(t+32400000).toISOString();};\nconst om=new Map(),pm=new Map(products.map(x=>[x.id,x])),cm=new Map(categories.map(x=>[x.id,x.name]));\nconst daily={},bins=Array(12).fill(0),prevBins=Array(12).fill(0),currentMap=new Map(),previousMap=new Map();\nlet sales=0,previous=0,orderCount=0,previousOrderCount=0;\nfor(const o of ordersAll){if(om.has(o.id))throw Error('중복 주문');const t=date(o.date_order),d=t.slice(0,10),v=num(o.amount_total,'주문 합계')-num(o.amount_tax,'주문 세금');\n if(d<p.prev||d>=p.end)throw Error('기간 밖 주문');\n const cur=d>=p.start;om.set(o.id,{...o,t,d,cur});const h=Number(t.slice(11,13));if(cur){sales+=v;orderCount++;daily[d]=(daily[d]||0)+v;bins[Math.floor(h/2)]+=v;}else{previous+=v;previousOrderCount++;prevBins[Math.floor(h/2)]+=v;}\n}\nconst catCurrent=new Map(),catPrevious=new Map();let currentLineSales=0,previousLineSales=0,currentLines=0;\nfor(const l of linesAll){const oid=Array.isArray(l.order_id)?l.order_id[0]:l.order_id,o=om.get(oid);if(!o)throw Error('주문과 판매줄 조회 결과 불일치. 다시 조회하세요.');\n const id=l.product_id?.[0];if(!id)throw Error('판매줄 상품 누락');const qty=num(l.qty,'수량'),amount=num(l.price_subtotal,'판매줄 매출');\n const map=o.cur?currentMap:previousMap;let r=map.get(id);if(!r){r={id,name:l.product_id[1]||pm.get(id)?.display_name||String(id),qty:0,sales:0,hours:Array(12).fill(0),dates:{}};map.set(id,r);}\n r.qty+=qty;r.sales+=amount;r.hours[Math.floor(Number(o.t.slice(11,13))/2)]+=qty;r.dates[o.d]=(r.dates[o.d]||0)+qty;\n const prod=pm.get(id),cats=prod?.pos_categ_ids||[],cid=cats.length?Math.min(...cats):0,label=cid?(cm.get(cid)||'분류 확인 불가'):(prod?'미분류':'현재 판매목록 외 상품');\n const target=o.cur?catCurrent:catPrevious;target.set(label,(target.get(label)||0)+amount);\n if(o.cur){currentLineSales+=amount;currentLines++;}else previousLineSales+=amount;\n}\nif(Math.abs(sales-currentLineSales)>Math.max(10,orderCount*0.01)||Math.abs(previous-previousLineSales)>Math.max(10,previousOrderCount*0.01))throw Error('주문/판매줄 세전 매출 불일치. 조회 도중 변경 또는 반올림·별도 조정 여부를 확인하세요.');\nconst days=[];for(let t=Date.parse(p.start+'T00:00:00Z');t<Date.parse(p.end+'T00:00:00Z');t+=86400000){const d=new Date(t).toISOString().slice(0,10);days.push({date:d,value:daily[d]||0});}\nconst rank=map=>[...map.values()].filter(r=>r.qty>0).sort((a,b)=>b.qty-a.qty||b.sales-a.sales||a.id-b.id);\nconst prevRanks=new Map(rank(previousMap).map((r,i)=>[r.id,i+1])),ranked=rank(currentMap);\nconst time=i=>String(i*2).padStart(2,'0')+'–'+String((i+1)*2).padStart(2,'0')+'시';\nconst top=ranked.slice(0,5).map((r,i)=>{const mx=Math.max(...r.hours);return {...r,rank:i+1,previous_rank:prevRanks.get(r.id)||null,rank_change:prevRanks.has(r.id)?prevRanks.get(r.id)-(i+1):null,peak:r.hours.map((v,i)=>v===mx&&v>0?time(i):null).filter(Boolean).join(' · '),sale_days:Object.values(r.dates).filter(v=>v>0).length};});\nconst low=products.map(prod=>{const r=currentMap.get(prod.id);return {id:prod.id,code:prod.default_code||'',name:prod.display_name,qty:r?.qty||0,sales:r?.sales||0,sale_days:r?Object.values(r.dates).filter(v=>v>0).length:0};}).sort((a,b)=>a.qty-b.qty||a.sale_days-b.sale_days||a.id-b.id).slice(0,5);\nconst cats=[...catCurrent].map(([name,value])=>({name,value,previous:catPrevious.get(name)||0,delta:value-(catPrevious.get(name)||0),share:sales>0?value/sales*100:null})).sort((a,b)=>b.value-a.value);\nconst weeks=[];for(const d of days){const dt=new Date(d.date+'T00:00:00Z'),m=new Date(+dt-((dt.getUTCDay()+6)%7)*86400000).toISOString().slice(0,10);let w=weeks.find(x=>x.key===m);if(!w){w={key:m,start:d.date,last:d.date,value:0,days:0};weeks.push(w);}w.last=d.date;w.value+=d.value;w.days++;}\nconst peakIndex=bins.indexOf(Math.max(...bins));\nreturn [{json:{...p,company_name:company[0].name,sales,previous,previous_available:previousOrderCount>0,change:previousOrderCount>0&&previous>0?(sales-previous)/previous*100:null,order_count:orderCount,qty:[...currentMap.values()].reduce((s,r)=>s+r.qty,0),peak:sales>0?time(peakIndex):'판매 없음',days_data:days,bins:bins.map((value,i)=>({name:time(i),value})),categories:cats,weeks,top,low,product_count:products.length,line_count:currentLines,sales_source:{mock:mockInfo,mock_lines:mockLines},trend_html:null}}];"
       },
       "id": "period-report-14",
       "name": "집계 정리",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1980, 200]
+      "position": [
+        1980,
+        200
+      ]
     },
     {
       "parameters": {
@@ -313,14 +312,17 @@
       "name": "주간 분기",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
-      "position": [2200, 200]
+      "position": [
+        2200,
+        200
+      ]
     },
     {
       "parameters": {
         "source": "database",
         "workflowId": {
           "__rl": true,
-          "value": "={{ $json.cfg.social_workflow_id }}",
+          "value": "@@WF:tool_food_social_trend@@",
           "mode": "id"
         },
         "mode": "once",
@@ -372,7 +374,10 @@
       "name": "소셜 음식 트렌드 호출",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.3,
-      "position": [2420, 80],
+      "position": [
+        2420,
+        80
+      ],
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
     },
@@ -384,17 +389,23 @@
       "name": "트렌드 연결",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2640, 80]
+      "position": [
+        2640,
+        80
+      ]
     },
     {
       "parameters": {
-        "jsCode": "const a=$input.first().json;\nconst e=x=>String(x??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));\nconst n=x=>Number(x).toLocaleString('ko-KR',{maximumFractionDigits:0}),won=x=>n(x)+'원',sign=x=>(x>0?'+':'')+won(x),pct=x=>x===null?'비교 불가':(x>0?'+':'')+x.toFixed(1)+'%';\nconst weekly=a.kind==='weekly',month=Number(a.start.slice(5,7)),title=weekly?'주간 판매 보고서':month+'월 월간 판매 보고서';\nconst heading=s=>'<h2 style=\"font-size:18px;color:#17394c;margin:27px 0 12px\">'+e(s)+'</h2>';\nconst table=(heads,rows)=>'<table role=\"presentation\" width=\"100%\" cellpadding=\"8\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:12px\"><tr style=\"background:#edf3f6\">'+heads.map(x=>'<th align=\"left\">'+e(x)+'</th>').join('')+'</tr>'+rows.map((r,i)=>'<tr style=\"background:'+(i%2?'#f5f8fa':'#ffffff')+'\">'+r.map(x=>'<td style=\"border-bottom:1px solid #e9eff3;vertical-align:top\">'+x+'</td>').join('')+'</tr>').join('')+'</table>';\nconst bars=(rows,color)=>{const max=Math.max(1,...rows.map(x=>Math.abs(x.value)));return '<table role=\"presentation\" width=\"100%\" cellpadding=\"4\" cellspacing=\"0\" style=\"font-size:12px\">'+rows.map(r=>'<tr><td width=\"24%\" style=\"color:#3d5564\">'+e(r.name)+'</td><td width=\"53%\"><table role=\"presentation\" width=\"'+Math.max(1,Math.round(Math.abs(r.value)/max*100))+'%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td height=\"12\" bgcolor=\"'+(r.value<0?'#ba4950':color)+'\" style=\"height:12px;font-size:0;line-height:0\">&nbsp;</td></tr></table></td><td width=\"23%\" align=\"right\">'+e(r.label||won(r.value))+'</td></tr>').join('')+'</table>';};\nconst cards=weekly?[['세전 매출',won(a.sales)],['전주 대비',pct(a.change)],['판매 수량',n(a.qty)+'개'],['매출 피크',a.peak]]:[['세전 매출',won(a.sales)],['일평균 세전 매출',won(a.sales/a.days)],['판매 수량',n(a.qty)+'개'],['전월 대비',pct(a.change)]];\nlet html='<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"margin:0;padding:20px;background:#fff;font-family:Arial,Malgun Gothic,sans-serif;color:#17394c\"><div style=\"max-width:760px;margin:0 auto\"><p style=\"font-size:12px;color:#117b78\">편AI점 · 모의 POS · '+e(a.company_name)+'</p><h1 style=\"font-size:26px;margin:10px 0\">'+e(title)+'</h1><p style=\"font-size:12px;color:#627581\">'+e(a.start)+' ~ '+e(a.last)+' · KST · 완료 POS 주문 기준</p>';\nhtml+='<table role=\"presentation\" width=\"100%\" cellpadding=\"10\" cellspacing=\"0\"><tr>'+cards.map(c=>'<td width=\"25%\" bgcolor=\"#e8f4f0\" style=\"vertical-align:top\"><span style=\"font-size:11px\">'+e(c[0])+'</span><br><strong style=\"font-size:16px\">'+e(c[1])+'</strong></td>').join('')+'</tr></table>';\nhtml+=heading(weekly?'이번 주 운영 포인트':'이번 달 운영 포인트');\nconst lead=a.categories[0],best=a.top[0];\nhtml+='<p style=\"font-size:13px;line-height:1.9\">'+(a.order_count?'완료 주문 '+n(a.order_count)+'건의 세전 매출은 <strong>'+won(a.sales)+'</strong>입니다. 매출이 가장 높은 시간대는 <strong>'+e(a.peak)+'</strong>입니다. ':'이 기간의 완료 POS 주문 기록이 없습니다. ')+(lead?'카테고리 매출은 <strong>'+e(lead.name)+'</strong>이 '+won(lead.value)+(lead.share!==null?'('+lead.share.toFixed(1)+'%)':'')+'로 가장 큽니다. ':'')+(a.change===null?'비교 기간의 매출 증가율은 비교 불가로 표시합니다.':'직전 '+(weekly?'주':'월')+' 기록 대비 '+pct(a.change)+'입니다.')+'</p>';\nif(weekly){html+=heading('일별 세전 매출');html+=bars(a.days_data.map(d=>({name:d.date.slice(5),value:d.value})),'#4c759e');}\nelse{html+=heading('주차별 세전 매출');html+='<p style=\"font-size:12px;color:#627581\">월요일~일요일 기준이며 월 경계의 부분 주는 해당 월 날짜만 집계합니다.</p>';html+=bars(a.weeks.map((w,i)=>({name:(i+1)+'주차 · '+w.start.slice(5)+'~'+w.last.slice(5)+' ('+w.days+'일)',value:w.value})),'#4c759e');}\nhtml+=heading('2시간대별 세전 매출 · KST');html+=bars(a.bins,'#167c70');\nif(weekly){html+=heading('상품 TOP 5 · 순판매수량 기준');html+=table(['상품','판매량','피크 시간','판매일 수'],a.top.map(r=>[e(r.name),n(r.qty)+'개',e(r.peak||'—'),r.sale_days+'/'+a.days+'일']));html+='<p style=\"font-size:11px;color:#627581\">피크 시간은 상품별 순판매수량 기준이며 공동 피크를 함께 표시합니다.</p>';\nhtml+=heading('카테고리 매출 상위 5');html+=table(['카테고리','세전 매출','전주 차액'],a.categories.slice(0,5).map(c=>[e(c.name),won(c.value),a.previous_available?sign(c.delta):'비교 불가']));\nhtml+=heading('운영 제안 · 집계 근거');html+='<div style=\"padding:16px;background:#eef4fb;font-size:13px;line-height:1.9\"><ol style=\"padding-left:20px;margin:0\"><li>매출 피크 '+e(a.peak)+' 전후의 진열·응대 준비 상태를 점검하세요.</li>'+(best?'<li>순판매수량 1위 '+e(best.name)+'의 판매일은 '+best.sale_days+'/'+a.days+'일입니다. 발주 판단 전 현재 재고와 입고 예정도 확인하세요.</li>':'')+'<li>프로모션·진열 변경은 같은 요일의 판매량과 함께 비교하세요. 집계만으로 원인을 확정하지 않습니다.</li></ol></div>';\nhtml+=heading('AI 분석 · 소셜 음식 트렌드');html+=a.trend_html||'<p>소셜 트렌드 분석 결과가 없습니다.</p>';\n}else{html+=heading('카테고리 매출 비중');html+=bars(a.categories.map(c=>({name:c.name,value:c.value,label:c.share===null?'비중 산출 불가':c.share.toFixed(1)+'%'})),'#6b60a0');\nhtml+=heading(month+'월 상품 TOP 5와 순위 변화');html+=table(['이번 달 순위','상품','순판매수량','전월 대비'],a.top.map(r=>[String(r.rank),e(r.name),n(r.qty)+'개',!a.previous_available?'비교 불가':r.previous_rank===null?'전월 양수 판매 없음':r.rank_change===0?'유지':r.rank_change>0?r.rank_change+'위 상승':Math.abs(r.rank_change)+'위 하락']));\nhtml+=heading(month+'월 저판매 하위 5종 · 발주 검토');html+='<p style=\"font-size:12px;line-height:1.8\">현재 POS 판매 대상 '+a.product_count+'종을 대상으로 미판매 상품을 포함해 순판매수량 오름차순으로 정렬했습니다. 동률은 판매일 수·상품 ID 순입니다.</p>';html+=table(['상품','순판매수량','판매일 수'],a.low.map(r=>[e(r.name)+(r.code?'<br><span style=\"font-size:10px;color:#627581\">'+e(r.code)+'</span>':''),n(r.qty)+'개',r.sale_days+'/'+a.days+'일']));\nhtml+='<p style=\"font-size:12px;line-height:1.9\"><strong>발주 검토 기준:</strong> 판매가 적다는 이유만으로 발주를 자동 중단하지 않습니다. 현재 재고, 품절 기간, 입고 여부, 신규 입점일과 필수 구색 여부를 확인한 뒤 수량을 결정하세요. 음수 순판매수량은 환불 영향도 확인하세요.</p>';\nhtml+=heading('다음 달 확인할 일');html+='<p style=\"font-size:13px;line-height:1.9\">피크 시간대의 운영 준비, 상위 카테고리의 진열과 구색, 저판매 상품의 재고·입점·품절 이력을 함께 점검하세요.</p>';\n}\nhtml+='<hr style=\"border:0;border-top:1px solid #dde7eb;margin-top:28px\"><p style=\"font-size:11px;color:#627581;line-height:1.8\">매출은 완료 POS 주문의 부가세 제외 금액이며 환불 부호를 반영합니다. 판매량은 순판매수량, 판매일 수는 일별 순판매수량이 양수인 날입니다. 상품 순위는 과거 판매목록 외 상품도 포함합니다. 카테고리는 현재 POS 분류를 사용하며 복수 분류 상품은 가장 작은 분류 ID 한 곳에 배정합니다. 저판매 목록은 현재 판매 대상 기준이므로 기간 전체의 판매 가능 상태를 보장하지 않습니다. 직전 기간은 '+e(a.prev)+' ~ '+e(new Date(Date.parse(a.start+'T00:00:00Z')-86400000).toISOString().slice(0,10))+'의 조회 기록입니다. 모의 데이터의 집계 결과이며 매출총이익·영업이익·폐기 손실 집계는 포함하지 않습니다. 운영 제안은 규칙 기반이고 외부 소셜 분석은 AI 결과입니다.</p></div></body></html>';\nreturn [{json:{...a,subject:'[편AI점] '+title+' · '+a.start+'~'+a.last,html}}];"
+        "jsCode": "const a=$input.first().json;\nconst e=x=>String(x??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));\nconst n=x=>Number(x).toLocaleString('ko-KR',{maximumFractionDigits:0}),won=x=>n(x)+'원',sign=x=>(x>0?'+':'')+won(x),pct=x=>x===null?'비교 불가':(x>0?'+':'')+x.toFixed(1)+'%';\nconst weekly=a.kind==='weekly',month=Number(a.start.slice(5,7)),title=weekly?'주간 판매 보고서':month+'월 월간 판매 보고서';\nconst heading=s=>'<h2 style=\"font-size:18px;color:#17394c;margin:27px 0 12px\">'+e(s)+'</h2>';\nconst table=(heads,rows)=>'<table role=\"presentation\" width=\"100%\" cellpadding=\"8\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:12px\"><tr style=\"background:#edf3f6\">'+heads.map(x=>'<th align=\"left\">'+e(x)+'</th>').join('')+'</tr>'+rows.map((r,i)=>'<tr style=\"background:'+(i%2?'#f5f8fa':'#ffffff')+'\">'+r.map(x=>'<td style=\"border-bottom:1px solid #e9eff3;vertical-align:top\">'+x+'</td>').join('')+'</tr>').join('')+'</table>';\nconst bars=(rows,color)=>{const max=Math.max(1,...rows.map(x=>Math.abs(x.value)));return '<table role=\"presentation\" width=\"100%\" cellpadding=\"4\" cellspacing=\"0\" style=\"font-size:12px\">'+rows.map(r=>'<tr><td width=\"24%\" style=\"color:#3d5564\">'+e(r.name)+'</td><td width=\"53%\"><table role=\"presentation\" width=\"'+Math.max(1,Math.round(Math.abs(r.value)/max*100))+'%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td height=\"12\" bgcolor=\"'+(r.value<0?'#ba4950':color)+'\" style=\"height:12px;font-size:0;line-height:0\">&nbsp;</td></tr></table></td><td width=\"23%\" align=\"right\">'+e(r.label||won(r.value))+'</td></tr>').join('')+'</table>';};\nconst cards=weekly?[['세전 매출',won(a.sales)],['전주 대비',pct(a.change)],['판매 수량',n(a.qty)+'개'],['매출 피크',a.peak]]:[['세전 매출',won(a.sales)],['일평균 세전 매출',won(a.sales/a.days)],['판매 수량',n(a.qty)+'개'],['전월 대비',pct(a.change)]];\nlet html='<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"margin:0;padding:20px;background:#fff;font-family:Arial,Malgun Gothic,sans-serif;color:#17394c\"><div style=\"max-width:760px;margin:0 auto\"><p style=\"font-size:12px;color:#117b78\">편AI점 · 모의 POS · '+e(a.company_name)+'</p><h1 style=\"font-size:26px;margin:10px 0\">'+e(title)+'</h1><p style=\"font-size:12px;color:#627581\">'+e(a.start)+' ~ '+e(a.last)+' · KST · 완료 POS 주문 기준</p>';\nhtml+='<table role=\"presentation\" width=\"100%\" cellpadding=\"10\" cellspacing=\"0\"><tr>'+cards.map(c=>'<td width=\"25%\" bgcolor=\"#e8f4f0\" style=\"vertical-align:top\"><span style=\"font-size:11px\">'+e(c[0])+'</span><br><strong style=\"font-size:16px\">'+e(c[1])+'</strong></td>').join('')+'</tr></table>';\nhtml+=heading(weekly?'이번 주 운영 포인트':'이번 달 운영 포인트');\nconst lead=a.categories[0],best=a.top[0];\nhtml+='<p style=\"font-size:13px;line-height:1.9\">'+(a.order_count?(a.sales_source&&a.sales_source.mock?'판매 '+n(a.line_count)+'줄(모의 POS '+e(a.sales_source.mock.from>a.start?a.sales_source.mock.from:a.start)+' ~ '+e(a.sales_source.mock.to)+' 판매 포함)의 세전 매출은 <strong>':'완료 주문 '+n(a.order_count)+'건의 세전 매출은 <strong>')+won(a.sales)+'</strong>입니다. 매출이 가장 높은 시간대는 <strong>'+e(a.peak)+'</strong>입니다. ':'이 기간의 완료 POS 주문 기록이 없습니다. ')+(lead?'카테고리 매출은 <strong>'+e(lead.name)+'</strong>이 '+won(lead.value)+(lead.share!==null?'('+lead.share.toFixed(1)+'%)':'')+'로 가장 큽니다. ':'')+(a.change===null?'비교 기간의 매출 증가율은 비교 불가로 표시합니다.':'직전 '+(weekly?'주':'월')+' 기록 대비 '+pct(a.change)+'입니다.')+'</p>';\nif(weekly){html+=heading('일별 세전 매출');html+=bars(a.days_data.map(d=>({name:d.date.slice(5),value:d.value})),'#4c759e');}\nelse{html+=heading('주차별 세전 매출');html+='<p style=\"font-size:12px;color:#627581\">월요일~일요일 기준이며 월 경계의 부분 주는 해당 월 날짜만 집계합니다.</p>';html+=bars(a.weeks.map((w,i)=>({name:(i+1)+'주차 · '+w.start.slice(5)+'~'+w.last.slice(5)+' ('+w.days+'일)',value:w.value})),'#4c759e');}\nhtml+=heading('2시간대별 세전 매출 · KST');html+=bars(a.bins,'#167c70');\nif(weekly){html+=heading('상품 TOP 5 · 순판매수량 기준');html+=table(['상품','판매량','피크 시간','판매일 수'],a.top.map(r=>[e(r.name),n(r.qty)+'개',e(r.peak||'—'),r.sale_days+'/'+a.days+'일']));html+='<p style=\"font-size:11px;color:#627581\">피크 시간은 상품별 순판매수량 기준이며 공동 피크를 함께 표시합니다.</p>';\nhtml+=heading('카테고리 매출 상위 5');html+=table(['카테고리','세전 매출','전주 차액'],a.categories.slice(0,5).map(c=>[e(c.name),won(c.value),a.previous_available?sign(c.delta):'비교 불가']));\nhtml+=heading('운영 제안 · 집계 근거');html+='<div style=\"padding:16px;background:#eef4fb;font-size:13px;line-height:1.9\"><ol style=\"padding-left:20px;margin:0\"><li>매출 피크 '+e(a.peak)+' 전후의 진열·응대 준비 상태를 점검하세요.</li>'+(best?'<li>순판매수량 1위 '+e(best.name)+'의 판매일은 '+best.sale_days+'/'+a.days+'일입니다. 발주 판단 전 현재 재고와 입고 예정도 확인하세요.</li>':'')+'<li>프로모션·진열 변경은 같은 요일의 판매량과 함께 비교하세요. 집계만으로 원인을 확정하지 않습니다.</li></ol></div>';\nhtml+=heading('AI 분석 · 소셜 음식 트렌드');html+=a.trend_html||'<p>소셜 트렌드 분석 결과가 없습니다.</p>';\n}else{html+=heading('카테고리 매출 비중');html+=bars(a.categories.map(c=>({name:c.name,value:c.value,label:c.share===null?'비중 산출 불가':c.share.toFixed(1)+'%'})),'#6b60a0');\nhtml+=heading(month+'월 상품 TOP 5와 순위 변화');html+=table(['이번 달 순위','상품','순판매수량','전월 대비'],a.top.map(r=>[String(r.rank),e(r.name),n(r.qty)+'개',!a.previous_available?'비교 불가':r.previous_rank===null?'전월 양수 판매 없음':r.rank_change===0?'유지':r.rank_change>0?r.rank_change+'위 상승':Math.abs(r.rank_change)+'위 하락']));\nhtml+=heading(month+'월 저판매 하위 5종 · 발주 검토');html+='<p style=\"font-size:12px;line-height:1.8\">현재 POS 판매 대상 '+a.product_count+'종을 대상으로 미판매 상품을 포함해 순판매수량 오름차순으로 정렬했습니다. 동률은 판매일 수·상품 ID 순입니다.</p>';html+=table(['상품','순판매수량','판매일 수'],a.low.map(r=>[e(r.name)+(r.code?'<br><span style=\"font-size:10px;color:#627581\">'+e(r.code)+'</span>':''),n(r.qty)+'개',r.sale_days+'/'+a.days+'일']));\nhtml+='<p style=\"font-size:12px;line-height:1.9\"><strong>발주 검토 기준:</strong> 판매가 적다는 이유만으로 발주를 자동 중단하지 않습니다. 현재 재고, 품절 기간, 입고 여부, 신규 입점일과 필수 구색 여부를 확인한 뒤 수량을 결정하세요. 음수 순판매수량은 환불 영향도 확인하세요.</p>';\nhtml+=heading('다음 달 확인할 일');html+='<p style=\"font-size:13px;line-height:1.9\">피크 시간대의 운영 준비, 상위 카테고리의 진열과 구색, 저판매 상품의 재고·입점·품절 이력을 함께 점검하세요.</p>';\n}\nhtml+='<hr style=\"border:0;border-top:1px solid #dde7eb;margin-top:28px\"><p style=\"font-size:11px;color:#627581;line-height:1.8\">매출은 완료 POS 주문의 부가세 제외 금액이며 환불 부호를 반영합니다. 판매량은 순판매수량, 판매일 수는 일별 순판매수량이 양수인 날입니다. 상품 순위는 과거 판매목록 외 상품도 포함합니다. 카테고리는 현재 POS 분류를 사용하며 복수 분류 상품은 가장 작은 분류 ID 한 곳에 배정합니다. 저판매 목록은 현재 판매 대상 기준이므로 기간 전체의 판매 가능 상태를 보장하지 않습니다. 직전 기간은 '+e(a.prev)+' ~ '+e(new Date(Date.parse(a.start+'T00:00:00Z')-86400000).toISOString().slice(0,10))+'의 조회 기록입니다. 모의 데이터의 집계 결과이며 매출총이익·영업이익·폐기 손실 집계는 포함하지 않습니다. 운영 제안은 규칙 기반이고 외부 소셜 분석은 AI 결과입니다.</p></div></body></html>';\nreturn [{json:{...a,subject:'[편AI점] '+title+' · '+a.start+'~'+a.last,html}}];"
       },
       "id": "period-report-18",
       "name": "보고서 만들기",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2860, 200]
+      "position": [
+        2860,
+        200
+      ]
     },
     {
       "parameters": {
@@ -406,7 +417,10 @@
       "name": "발송 분기",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
-      "position": [3080, 200]
+      "position": [
+        3080,
+        200
+      ]
     },
     {
       "parameters": {
@@ -424,8 +438,14 @@
       "name": "Gmail 발송",
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.1,
-      "position": [3300, 80],
-      "notes": "본인의 Gmail OAuth2 credential 선택"
+      "position": [
+        3300,
+        80
+      ],
+      "notes": "본인의 Gmail OAuth2 credential 선택",
+      "credentials": {
+        "gmailOAuth2": "@@CRED:gmail@@"
+      }
     },
     {
       "parameters": {
@@ -435,17 +455,20 @@
       "name": "발송 확인",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [3520, 80]
+      "position": [
+        3520,
+        80
+      ]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ 'https://discord.com/api/v10/channels/' + $('보고 설정').first().json.cfg.discord_channel_id + '/messages' }}",
+        "url": "={{ $json.url }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({content:'📬 ' + $('보고서 만들기').first().json.subject + '\\n이메일 보고서가 발행되었습니다. Gmail 수신함에서 확인하세요.',allowed_mentions:{parse:[]}}) }}",
+        "jsonBody": "={{ (m => JSON.stringify(m === 'POST' ? { ...$json.body, nonce: ('n' + $execution.id + 'i' + $itemIndex).slice(0, 25), enforce_nonce: true } : $json.body))('POST') }}",
         "options": {
           "timeout": 30000,
           "response": {
@@ -461,9 +484,15 @@
       "name": "Discord 발행 알림",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [3740, 80],
+      "position": [
+        3740,
+        80
+      ],
       "onError": "continueRegularOutput",
-      "notes": "Discord Bot - dev 선택. Authorization = Bot 봇토큰"
+      "notes": "주소 · 본문은 알림 준비가 만든다. nonce = 중복 게시 방지(다른 Discord 전송과 같음)",
+      "credentials": {
+        "httpHeaderAuth": "@@CRED:discord_bot@@"
+      }
     },
     {
       "parameters": {
@@ -473,85 +502,439 @@
       "name": "실행 결과",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [3960, 200]
+      "position": [
+        3960,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 시작 준비: 업무 식별자만 뽑는다. 원문 메시지 · 키는 남기지 않는다(산출물 양식 6절)\nconst j = $json || {};\nconst b = (j.body && typeof j.body === 'object') ? j.body : {};\nlet ref_kind = '', ref_id = '';\nfor (const k of [\"batch_id\", \"ar_id\", \"session_id\", \"request_id\", \"close_date\", \"run_id\"]) {\n  const v = j[k] ?? b[k];\n  if (v !== undefined && v !== null && v !== '' && typeof v !== 'object') { ref_kind = k; ref_id = String(v).slice(0, 80); break; }\n}\nreturn { json: { flow: \"daily\", workflow_key: \"periodic_report\", workflow_name: String($workflow.name || ''),\n  execution_id: String($execution.id), mode: \"subworkflow\" + ($execution.mode === 'test' ? ':test' : ''), ref_kind, ref_id,\n  items: $(\"보고 요청\").all().length } };"
+      },
+      "id": "log-periodic_report-sprep",
+      "name": "[LOG] 시작 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, items)\n  SELECT $1::text, '시작', 'start', $2::text, $3::text, $4::text, NULLIF($5::text, ''), 'system', NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int\n  WHERE NOT EXISTS (SELECT 1 FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작')\n  RETURNING id)\nSELECT count(*)::int AS logged FROM ins;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.workflow_name, $json.mode, $json.ref_kind, $json.ref_id, $json.items ] }}"
+        }
+      },
+      "id": "log-periodic_report-slog",
+      "name": "[LOG] 시작 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        460
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패(DB 장애)는 흐름을 멈추지 않는다 · 시작 한 줄(sql/07_exec_log.sql). 항목마다 돌지만 행은 실행당 1줄"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 입력 복원: 시작 기록(Postgres)의 출력 대신 트리거 항목을 그대로 다음 노드에 넘긴다 (항목 짝 유지)\nconst it = $(\"보고 요청\").item;\nreturn it.binary ? { json: it.json, binary: it.binary } : { json: it.json };"
+      },
+      "id": "log-periodic_report-sres",
+      "name": "[LOG] 입력 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 종료 준비: 출구 출력에서 결과 코드 · 상태 · 오류 코드만 뽑는다\nconst out = $input.all();\nconst j = (out[0] && out[0].json) || {};\nconst pick = (v, n) => (v === undefined || v === null || typeof v === 'object') ? '' : String(v).slice(0, n);\nconst SECRET_RE = new RegExp(['s' + 'k-[A-Za-z0-9_-]{8,}', 'ey' + 'JhbGci[A-Za-z0-9_.-]*', 'gh[pousr]_[A-Za-z0-9]{10,}', 'post' + 'gres(?:ql)?:[^ ]+', 'Bearer +[A-Za-z0-9._-]+', 'Bot +[A-Za-z0-9._-]{20,}'].join('|'), 'g');\nconst eo = j.error ?? (j.body && typeof j.body === 'object' ? j.body.error : undefined);   // 웹훅 응답은 body.error\nconst e = (eo && typeof eo === 'object') ? (eo.code || eo.message) : eo;\nconst result = pick(j.result ?? j.outcome ?? j.verdict ?? j.code ?? (j.ok === true ? 'ok' : j.ok === false ? 'not_ok' : ''), 60);\nreturn [{ json: { flow: \"daily\", workflow_key: \"periodic_report\", actor: \"external\", execution_id: String($execution.id),\n  result, status_to: pick(j.status, 40), error_code: pick(e, 200).replace(SECRET_RE, '[가림]').slice(0, 120), items: out.length } }];"
+      },
+      "id": "log-periodic_report-eprep",
+      "name": "[LOG] 종료 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO exec_log (flow, step, status, n8n_execution_id, workflow_key, workflow_name, mode, actor, ref_kind, ref_id, result, status_to, error_code, items, duration_ms)\nSELECT $1::text, '종료', 'ok', $2::text, $3::text, s.workflow_name, s.mode, $4::text, s.ref_kind, s.ref_id,\n       NULLIF($5::text, ''), NULLIF($6::text, ''), NULLIF($7::text, ''), $8::int,\n       CASE WHEN s.created_at IS NULL THEN NULL ELSE (extract(epoch FROM clock_timestamp() - s.created_at) * 1000)::int END\nFROM (SELECT 1) one\nLEFT JOIN LATERAL (SELECT * FROM exec_log WHERE n8n_execution_id = $2::text AND step = '시작' ORDER BY id LIMIT 1) s ON true\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.flow, $json.execution_id, $json.workflow_key, $json.actor, $json.result, $json.status_to, $json.error_code, $json.items ] }}"
+        }
+      },
+      "id": "log-periodic_report-elog",
+      "name": "[LOG] 종료 기록",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        4180,
+        460
+      ],
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "실행 기록 — 기록 실패는 흐름을 멈추지 않는다 · 종료 한 줄 · 처리시간(시작 기록부터 ms)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [LOG] 실행 기록 — n8n/tools/add_exec_log.py 가 넣는다. 손으로 고치지 말고 스크립트를 고친다 (sql/07_exec_log.sql)\n// 출구 복원: 원래 출구의 출력을 그대로 돌려준다 (서브워크플로우 반환값 · 웹훅 응답 유지)\nreturn $(\"실행 결과\").all().map(it => it.binary ? { json: it.json, binary: it.binary } : { json: it.json });"
+      },
+      "id": "log-periodic_report-eres",
+      "name": "[LOG] 출구 복원",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4400,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 알림 준비 — Discord 발행 알림의 주소 · 본문을 만든다(daily_report 보고 게시와 같은 방식). 멘션 차단\n// 주의: 표현식({{ }}) 안에 객체를 쓰면 '}}' 가 표현식 끝으로 읽혀 invalid syntax 가 난다 — 그래서 본문을 여기서 만든다\nconst cfg = $('보고 설정').first().json.cfg;\nconst subject = $('보고서 만들기').first().json.subject;\nconst content = '[보고서 발행] ' + subject + '\\n이메일 보고서가 발행되었습니다. Gmail 수신함에서 확인하세요.';\nreturn [{ json: { url: 'https://discord.com/api/v10/channels/' + cfg.discord_channel_id + '/messages', body: { content, allowed_mentions: { parse: [] } } } }];"
+      },
+      "name": "알림 준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3630,
+        240
+      ],
+      "id": "82bb8662-441b-42e5-a04c-a78fe4b0c85f"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- 모의 판매(팀 data/mock_pos_sales — sql/06_mock_pos_sale.sql · scripts/load_mock_pos_sales.py). 보고 기간(비교 기간 포함)과 겹치는 활성 기간 1개(가장 최근 적재)\n-- 그 날짜의 판매는 Odoo POS 대신 이것으로 집계한다 — 발주 엔진(TOOL-101 모의 판매)과 같은 규칙 · 같은 기간 이중 집계 금지\n-- 행 = [주문 묶음 ID, KST 판매 시각, 상품 코드, 수량, 판매가(부가세 포함)]. 겹치는 기간이 없으면 mock = null(한 행은 항상 나온다)\nSELECT (SELECT json_build_object('source', p.source, 'from', greatest(p.date_from, $1::date), 'to', least(p.date_to, $2::date - 1), 'sha256', p.raw_sha256,\n   'rows', COALESCE((SELECT json_agg(json_build_array(m.order_ref, to_char(m.sold_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD\"T\"HH24:MI:SS'), m.product_code, m.qty, m.unit_price) ORDER BY m.sold_at, m.id)\n      FROM mock_pos_sale m\n      WHERE m.source = p.source\n        AND (m.sold_at AT TIME ZONE 'Asia/Seoul')::date BETWEEN greatest(p.date_from, $1::date) AND least(p.date_to, $2::date - 1)), '[]'::json))\n  FROM mock_sales_period p\n  WHERE p.active AND p.date_from <= $2::date - 1 AND p.date_to >= $1::date\n  ORDER BY p.loaded_at DESC\n  LIMIT 1) AS mock",
+        "options": {
+          "queryReplacement": "={{ [ $('보고 설정').first().json.prev, $('보고 설정').first().json.end ] }}"
+        }
+      },
+      "name": "모의 판매 조회",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1870,
+        380
+      ],
+      "id": "7f8b0a1f-e9a0-43bc-b56b-16e0fdcafa32",
+      "credentials": {
+        "postgres": "@@CRED:db@@"
+      },
+      "notes": "모의 판매 기간은 Odoo POS 대신 업무 DB mock_pos_sale 로 집계(발주 엔진과 같은 판매 · 판매 시각). 실패하면 보고를 멈춘다 — Odoo 만으로 다른 숫자를 내지 않는다"
     }
   ],
   "connections": {
-    "수동 실행": {
-      "main": [[{"node": "테스트 입력", "type": "main", "index": 0}]]
-    },
-    "테스트 입력": {
-      "main": [[{"node": "보고 설정", "type": "main", "index": 0}]]
-    },
-    "주간 예약": {
-      "main": [[{"node": "주간 입력", "type": "main", "index": 0}]]
-    },
-    "주간 입력": {
-      "main": [[{"node": "보고 설정", "type": "main", "index": 0}]]
-    },
-    "월간 예약": {
-      "main": [[{"node": "월간 입력", "type": "main", "index": 0}]]
-    },
-    "월간 입력": {
-      "main": [[{"node": "보고 설정", "type": "main", "index": 0}]]
-    },
     "보고 설정": {
-      "main": [[{"node": "회사 조회", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "회사 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "회사 조회": {
-      "main": [[{"node": "통화 조회", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "통화 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "통화 조회": {
-      "main": [[{"node": "주문 조회", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "주문 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "주문 조회": {
-      "main": [[{"node": "판매줄 조회", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "판매줄 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "판매줄 조회": {
-      "main": [[{"node": "판매 대상 조회", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "판매 대상 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "판매 대상 조회": {
-      "main": [[{"node": "분류 조회", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "분류 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "분류 조회": {
-      "main": [[{"node": "집계 정리", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "모의 판매 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "집계 정리": {
-      "main": [[{"node": "주간 분기", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "주간 분기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "주간 분기": {
       "main": [
-        [{"node": "소셜 음식 트렌드 호출", "type": "main", "index": 0}],
-        [{"node": "보고서 만들기", "type": "main", "index": 0}]
+        [
+          {
+            "node": "소셜 음식 트렌드 호출",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "보고서 만들기",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
     "소셜 음식 트렌드 호출": {
-      "main": [[{"node": "트렌드 연결", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "트렌드 연결",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "트렌드 연결": {
-      "main": [[{"node": "보고서 만들기", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "보고서 만들기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "보고서 만들기": {
-      "main": [[{"node": "발송 분기", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "발송 분기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "발송 분기": {
       "main": [
-        [{"node": "Gmail 발송", "type": "main", "index": 0}],
-        [{"node": "실행 결과", "type": "main", "index": 0}]
+        [
+          {
+            "node": "Gmail 발송",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "실행 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
     "Gmail 발송": {
-      "main": [[{"node": "발송 확인", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "발송 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "발송 확인": {
-      "main": [[{"node": "Discord 발행 알림", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "알림 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Discord 발행 알림": {
-      "main": [[{"node": "실행 결과", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "실행 결과",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "보고 요청": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 시작 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 시작 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 입력 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 입력 복원": {
+      "main": [
+        [
+          {
+            "node": "보고 설정",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "실행 결과": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 준비": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 종료 기록",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[LOG] 종료 기록": {
+      "main": [
+        [
+          {
+            "node": "[LOG] 출구 복원",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "알림 준비": {
+      "main": [
+        [
+          {
+            "node": "Discord 발행 알림",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "모의 판매 조회": {
+      "main": [
+        [
+          {
+            "node": "집계 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
-  "pinData": {},
-  "active": false,
   "settings": {
     "executionOrder": "v1",
     "timezone": "Asia/Seoul",
