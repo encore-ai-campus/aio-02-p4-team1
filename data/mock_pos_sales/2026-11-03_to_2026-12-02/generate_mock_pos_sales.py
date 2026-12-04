@@ -71,6 +71,50 @@ def get_dates(start: date, end: date) -> list[date]:
     return result
 
 
+def report_profile(category, name):
+    if category == "주류":
+        return "alcohol"
+    if category in ("식료", "과자/스낵류", "냉장") and re.search("안주|육포|먹태|황태채|건오징어|찜오징어|실오징어|촉촉오징어|오징어다리|불닭오징어|오징어땅콩", name):
+        return "alcohol"
+    if category == "Fresh Food":
+        return "meal"
+    if category == "과자/스낵류":
+        return "snack"
+    if category == "담배":
+        return "tobacco"
+    if category == "신문/잡지":
+        return "morning"
+    if category in ("냉장", "음료"):
+        return "drink"
+    return "general"
+
+
+def assign_report_times(rows, criteria):
+    """Keep line quantities intact so even per-line VAT rounding stays identical."""
+    seed = criteria["random_seed"]
+    profiles = criteria["report_hour_weights_kst"]
+    weights = {}
+    used = {}
+    stamps = {}
+    rng = random.Random(f"{seed}:report-hours")
+    for row in rows:
+        day = row["sale_datetime_kst"][:10]
+        code = row["product_code"]
+        if code not in weights:
+            profile = report_profile(row["category"], row["product_name"])
+            sku_rng = random.Random(f"{seed}:{code}")
+            weights[code] = [w * sku_rng.uniform(0.8, 1.2) for w in profiles[profile]]
+        taken = used.setdefault((day, code), set())
+        hours = [h for h in range(24) if h not in taken]
+        hour = rng.choices(hours, weights=[weights[code][h // 2] for h in hours])[0]
+        taken.add(hour)
+        if (day, hour) not in stamps:
+            stamps[day, hour] = f"{day}T{hour:02}:{rng.randrange(60):02}:{rng.randrange(60):02}+09:00"
+        row["sale_datetime_kst"] = stamps[day, hour]
+        row["order_id"] = f"SIMPOS-{day.replace('-', '')}-{hour:02}"
+    rows.sort(key=lambda row: (row["sale_datetime_kst"], row["product_code"]))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("criteria", nargs="?", type=Path, default=HERE / "generation_criteria.json")
@@ -213,6 +257,8 @@ def main() -> None:
         product = product_by_code[code]
         order_id = f"SIMPOS-{day:%Y%m%d}-{hour:02d}"
         price = int(product["price"])
+        gross = quantity * price
+        supply = (gross * 100 + 55) // 110
         raw_rows.append({
             "sale_datetime_kst": bucket_timestamps[(day, hour)],
             "order_id": order_id,
@@ -221,8 +267,12 @@ def main() -> None:
             "category": product["category"],
             "sale_quantity": quantity,
             "unit_price_krw": price,
-            "sale_amount_krw": quantity * price,
+            "sale_amount_krw": gross,
+            "supply_amount_krw": supply, "vat_rate_percent": 10,
+            "vat_amount_krw": gross - supply, "sale_amount_incl_vat_krw": gross,
         })
+
+    assign_report_times(raw_rows, criteria)
 
     daily_rows: list[dict[str, object]] = []
     for product in product_data:
@@ -238,6 +288,7 @@ def main() -> None:
     write_csv(output_dir / criteria["outputs"]["raw_csv"], [
         "sale_datetime_kst", "order_id", "product_code", "product_name", "category",
         "sale_quantity", "unit_price_krw", "sale_amount_krw",
+        "supply_amount_krw", "vat_rate_percent", "vat_amount_krw", "sale_amount_incl_vat_krw",
     ], raw_rows)
     write_csv(output_dir / criteria["outputs"]["daily_csv"], [
         "sale_date_kst", "product_code", "product_name", "category", "net_sales_quantity",
