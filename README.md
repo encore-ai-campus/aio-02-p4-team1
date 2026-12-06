@@ -29,9 +29,9 @@
 
 점주는 Discord에서 발주안을 확인하고, 수량을 바꾸거나 승인합니다.
 
-[![n8n 발주 워크플로의 점검 접수 표시, 발주 점검, 게시 준비, 계획 게시, 게시 기록 노드](docs/assets/order-check-n8n.png)](docs/assets/order-check-n8n.png)
+[![발주 메인 워크플로 전체 — 요청 접수, 작업별 분기, 결과 전송과 기록까지 58개 노드](docs/assets/order-main-dark.png)](docs/assets/order-main-dark.png?raw=1)
 
-[발주 워크플로](n8n/workflows/src/order_main.json)에서 점검 요청을 받아 Discord에 계획을 게시하는 구간입니다. 점주가 조건을 바꾸면 새 계획을 올리고, 승인하면 Odoo에 견적 요청 초안을 만듭니다.
+왼쪽에서 Discord 요청을 받으면 가운데에서 발주 점검, 조건 변경, 수량 수정, 승인 등 요청 종류에 따라 처리 경로가 갈립니다. 오른쪽에서는 처리 결과를 모으고 실행 기록을 남깁니다. 이미지를 누르면 각 노드의 이름을 확대해 볼 수 있습니다. [워크플로 원본](n8n/workflows/src/order_main.json)
 
 점주가 매장 PC를 떠나서도 휴대폰으로 같은 발주안을 보고 승인할 수 있도록 Discord를 썼습니다. 구매 기록은 오픈소스 ERP인 Odoo에 남깁니다. 재고를 조회할 때 쓴 상품과 공급처 정보를 구매 문서에도 쓸 수 있어 승인한 내용을 다시 입력할 필요가 없습니다. 팀원들도 같은 버전의 Odoo에 편의점 애드온과 데모 DB를 복원해 결과를 확인할 수 있습니다.
 
