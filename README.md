@@ -85,8 +85,8 @@ flowchart LR
 ## 팀 소개
 
 | 팀원 | 역할 | 담당 영역 |
-| --- | --- | --- |
-| **임익현**<br>[@munchkin112](https://github.com/munchkin112) | **팀장&nbsp;/&nbsp;PM** | **프로젝트 기획 총괄**<br>Discord 재제안·승인부터 ERP 발주 초안까지 점주 의사결정 흐름 설계<br>모의 운영 데이터·검증 기준 수립<br>PRD·FRD·데이터 계약서 및 필수 산출물 3종 작성 |
-| **이성우**<br>[@swoo4446](https://github.com/swoo4446) | **발주&nbsp;자동화**<br>**운영&nbsp;문의** | n8n 발주·문의 에이전트 개발<br>발주 의사결정 엔진과 승인 흐름 구현, Odoo 연동 |
-| **배소정**<br>[@thwjd9393](https://github.com/thwjd9393) | **운영&nbsp;보고서**<br>**AI&nbsp;트렌드&nbsp;분석** | n8n 주·월간 보고서와 매출·상품 순위·저판매 상품 시각화, Gmail 발송·Discord 알림 연동<br>블로그·뉴스·네이버 데이터랩 기반 음식 트렌드 분석 및 Odoo 유사 상품 매칭·추천 근거 제공<br>RAG 챗봇·가드레일 구축 |
-| **박서윤**<br>[@seoyun-park](https://github.com/seoyun-park) | **운영&nbsp;안정화**<br>**서비스&nbsp;검증** | Discord·n8n·Odoo 연동 검수<br>발주 승인·거절·재승인 시나리오 테스트<br>검수표와 실행 증빙 정리 |
+| :---: | --- | --- |
+| <a href="https://github.com/munchkin112?tab=repositories"><strong>임익현</strong><br><img src="https://github.com/munchkin112.png?size=160" width="80" height="80" alt="임익현 GitHub 프로필 사진"></a> | **팀장&nbsp;/&nbsp;PM** | **프로젝트 기획 총괄**<br>Discord 재제안·승인부터 ERP 발주 초안까지 점주 의사결정 흐름 설계<br>모의 운영 데이터·검증 기준 수립<br>PRD·FRD·데이터 계약서 및 필수 산출물 3종 작성 |
+| <a href="https://github.com/swoo4446?tab=repositories"><strong>이성우</strong><br><img src="https://github.com/swoo4446.png?size=160" width="80" height="80" alt="이성우 GitHub 프로필 사진"></a> | **발주&nbsp;자동화**<br>**운영&nbsp;문의** | n8n 발주·문의 에이전트 개발<br>발주 의사결정 엔진과 승인 흐름 구현, Odoo 연동 |
+| <a href="https://github.com/thwjd9393?tab=repositories"><strong>배소정</strong><br><img src="https://github.com/thwjd9393.png?size=160" width="80" height="80" alt="배소정 GitHub 프로필 사진"></a> | **운영&nbsp;보고서**<br>**AI&nbsp;트렌드&nbsp;분석** | n8n 주·월간 보고서와 매출·상품 순위·저판매 상품 시각화, Gmail 발송·Discord 알림 연동<br>블로그·뉴스·네이버 데이터랩 기반 음식 트렌드 분석 및 Odoo 유사 상품 매칭·추천 근거 제공<br>RAG 챗봇·가드레일 구축 |
+| <a href="https://github.com/seoyun-park?tab=repositories"><strong>박서윤</strong><br><img src="https://github.com/seoyun-park.png?size=160" width="80" height="80" alt="박서윤 GitHub 프로필 사진"></a> | **운영&nbsp;안정화**<br>**서비스&nbsp;검증** | Discord·n8n·Odoo 연동 검수<br>발주 승인·거절·재승인 시나리오 테스트<br>검수표와 실행 증빙 정리 |
