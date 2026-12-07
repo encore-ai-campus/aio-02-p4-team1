@@ -90,7 +90,7 @@ flowchart LR
 - 환불 질문 — “포스기에서 반품하려면 어떻게 해야 해?” 기대 근거는 환불 매뉴얼 제1조(KB-RFD-01)다.
 - 규정 밖 질문 — “우리 매장에서 복권 당첨금은 얼마까지 지급할 수 있어?” 규정집에 한도가 없어 금액을 단정하지 않고 점주 확인을 안내해야 한다.
 
-![네 실행의 1위 검색 점수와 실제 인용 개수 비교](assets/rag-ranking-comparison.png)
+![네 실행의 1위 검색 점수와 실제 인용 개수 비교](../assets/submission-evidence/rag-ranking-comparison.png)
 
 ### 검색 순위와 최종 인용
 

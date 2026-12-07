@@ -4,7 +4,7 @@
 - **대상** Discord 운영 문의와 발주 검토, n8n 발주 계산·승인·마감, Odoo 견적 요청 초안, Gmail·Discord 보고서 전달
 - **시험 환경** 팀 개발용 n8n·Discord·테스트 Odoo와 로컬 n8n·Odoo 복제 DB. PostgreSQL·pgvector, 모의 POS 판매·재고 데이터를 사용했다.
 - **소스 기준** 발주 통합 `a1fab90`, 보고서 추가 `5ee8779`. 팀 n8n의 실제 배포 커밋은 확보한 증빙에서 확인되지 않았다.
-- **관련 문서** [노코드 워크플로우 설계서](노코드워크플로우설계서.md) · [기능 명세](FSD.md) · [T-01~T-38 상세 결과와 캡처](필수산출물/워크플로우_실행_결과서.md) · [교과목 제출 가이드](https://app.notion.com/p/4236637db726806081cbe7463f9ea88c)
+- **관련 문서** [노코드 워크플로우 설계서](필수산출물/노코드워크플로우설계서.md) · [기능 명세](FSD.md) · [T-01~T-38 상세 결과와 캡처](필수산출물/워크플로우_실행_결과서.md) · [교과목 제출 가이드](https://app.notion.com/p/4236637db726806081cbe7463f9ea88c)
 
 ## 1. 시나리오별 테스트
 
@@ -25,13 +25,13 @@
 | T-19 | 정책 변경 요청·타인 확인·취소·만료 | 정책 상태 확인 → 권한·기한 검사 | `pending` → `rejected` → `cancelled` → `expired` | [시나리오 기록](필수산출물/워크플로우_실행_결과서.md#2-시나리오별-실행-결과) |
 | T-26 | 기상청 예보 후보 API 호출 | 외부 API 호출 → 예보 수신 | 예보 응답 성공 | [시나리오 기록](필수산출물/워크플로우_실행_결과서.md#2-시나리오별-실행-결과) |
 | T-29 | LLM 응답과 재시험 | 질문 전달 → 모델 호출 → 응답 | 정상 응답 | [시나리오 기록](필수산출물/워크플로우_실행_결과서.md#2-시나리오별-실행-결과) |
-| T-30 | 신선식품 공격형·음료 보수형으로 변경 | Discord 조건 입력 → 재계산 → 새 계획 게시 | 변경 조건을 안내하고 이전 계획을 대체 | [실행 캡처](필수산출물/assets/execution-replan-after.png) |
-| T-32 | Discord에서 재제안 계획 승인 | 승인·재검증 → Odoo 초안 도구 → Discord 결과 표시 | Odoo에 견적 요청 초안을 생성하고 Discord에 동일한 문서 번호 표시 | [실행 캡처](필수산출물/assets/execution-approval-erp-detail.png) |
-| T-33 | 폐기 테스트 데이터 2건 | 확정 목록 → 건별 폐기 확정 반복 → 재조회 → 결과 정리 | 확정 단계 2회, 수량 합계 5개, 실제 Odoo 재고 변경 없음 | [실행 캡처](필수산출물/assets/execution-waste-mock-result.jpg) |
-| T-34 | 같은 승인 요청을 초안 도구에 순차로 두 번 전달 | 기존 초안 조회 → 첫 요청에 생성 → 재요청에 기존 초안 재사용 | ERP 초안 수 0 → 1 → 1. 두 요청의 결과가 같은 문서 번호 | [실행 캡처](필수산출물/assets/execution-approval-local-replay.jpg) |
-| T-36 | AI 분석 주간 메일 및 주·월간 발행 알림 | 분석·보고서 생성 → Gmail → Discord | 두 채널에 전달 | [실행 캡처](필수산출물/assets/execution-periodic-discord-401.jpg) |
-| T-37 | 시간대를 분산한 모의 POS 판매 CSV의 주간·월간 집계 | 복제 DB 조회 → 한국 시간 2시간 단위 집계 → Gmail 발송 → Discord 알림 | 보고서별 12개 구간의 매출이 CSV 독립 집계와 일치하고 알림 수신 | [실행 캡처](필수산출물/assets/execution-periodic-time-qa-discord.jpg) |
-| T-38 | 11/26~12/02 판매 데이터와 외부 트렌드 표본 | 주간 집계 → AI 트렌드 분석 → Gmail 상세·Discord 요약 | 12개 시간 구간 일치. AI 판정과 후보 수가 메일과 알림에 반영 | [실행 캡처](필수산출물/assets/execution-periodic-t38-gmail.jpg) |
+| T-30 | 신선식품 공격형·음료 보수형으로 변경 | Discord 조건 입력 → 재계산 → 새 계획 게시 | 변경 조건을 안내하고 이전 계획을 대체 | [실행 캡처](assets/submission-evidence/execution-replan-after.png) |
+| T-32 | Discord에서 재제안 계획 승인 | 승인·재검증 → Odoo 초안 도구 → Discord 결과 표시 | Odoo에 견적 요청 초안을 생성하고 Discord에 동일한 문서 번호 표시 | [실행 캡처](assets/submission-evidence/execution-approval-erp-detail.png) |
+| T-33 | 폐기 테스트 데이터 2건 | 확정 목록 → 건별 폐기 확정 반복 → 재조회 → 결과 정리 | 확정 단계 2회, 수량 합계 5개, 실제 Odoo 재고 변경 없음 | [실행 캡처](assets/submission-evidence/execution-waste-mock-result.jpg) |
+| T-34 | 같은 승인 요청을 초안 도구에 순차로 두 번 전달 | 기존 초안 조회 → 첫 요청에 생성 → 재요청에 기존 초안 재사용 | ERP 초안 수 0 → 1 → 1. 두 요청의 결과가 같은 문서 번호 | [실행 캡처](assets/submission-evidence/execution-approval-local-replay.jpg) |
+| T-36 | AI 분석 주간 메일 및 주·월간 발행 알림 | 분석·보고서 생성 → Gmail → Discord | 두 채널에 전달 | [실행 캡처](assets/submission-evidence/execution-periodic-discord-401.jpg) |
+| T-37 | 시간대를 분산한 모의 POS 판매 CSV의 주간·월간 집계 | 복제 DB 조회 → 한국 시간 2시간 단위 집계 → Gmail 발송 → Discord 알림 | 보고서별 12개 구간의 매출이 CSV 독립 집계와 일치하고 알림 수신 | [실행 캡처](assets/submission-evidence/execution-periodic-time-qa-discord.jpg) |
+| T-38 | 11/26~12/02 판매 데이터와 외부 트렌드 표본 | 주간 집계 → AI 트렌드 분석 → Gmail 상세·Discord 요약 | 12개 시간 구간 일치. AI 판정과 후보 수가 메일과 알림에 반영 | [실행 캡처](assets/submission-evidence/execution-periodic-t38-gmail.jpg) |
 
 ### 1.2 실행 결과
 
@@ -50,15 +50,15 @@
 | T-19 | 148·150·180·184 | 네 상태 일치 | — | 통과 | [시나리오 기록](필수산출물/워크플로우_실행_결과서.md#2-시나리오별-실행-결과) |
 | T-26 | 기상청 접속 점검 로그 | HTTP 403, 서비스 키 미등록 | — | 실패 | [시나리오 기록](필수산출물/워크플로우_실행_결과서.md#2-시나리오별-실행-결과) |
 | T-29 | LLM 접속 점검 로그 | HTTP 500 → 200 → 500 재발 | — | 실패 재발 | [시나리오 기록](필수산출물/워크플로우_실행_결과서.md#2-시나리오별-실행-결과) |
-| T-30 | 배치 B-20261204-09 | 새 카드에 입력한 전략과 이전 배치 대체 안내 표시 | — | 화면 기준 통과 | [실행 캡처](필수산출물/assets/execution-replan-after.png) |
-| T-32 | 승인 요청 AR-20261204-09-1, ERP P00024 | Discord와 Odoo의 번호 일치. Odoo 상태는 견적 요청, 공급가액은 Discord 발주계획 합계와 같은 2,660,125원 | — | 화면 기준 통과 | [실행 캡처](필수산출물/assets/execution-approval-erp-detail.png) |
-| T-33 | 로컬 n8n #70 | 모의 폐기 확정 2회 후 결과 정리. 합계 5개, 상태 `done` | 0.144초 | 모의 반복 통과 | [실행 캡처](필수산출물/assets/execution-waste-mock-result.jpg) |
-| T-34 | 로컬 n8n #78·#80 | 첫 요청 `created_now`, 두 번째 `reused`. 동일 P00018을 반환했고 ERP 조회 건수는 0 → 1 → 1 | — | 순차 재호출 통과 | [실행 캡처](필수산출물/assets/execution-approval-local-replay.jpg) |
-| T-36 | 로컬 #93·#96·#97·#98 | Gmail 수신 및 관찰 후보 5종, Discord HTTP 401 | — | 일부 확인 | [실행 캡처](필수산출물/assets/execution-periodic-discord-401.jpg) |
-| T-37 | 로컬 n8n #106·#107, 알림 #108·#109 | 주간 21,067,951원, 월간 83,425,849원. 두 보고서 각각 12/12 구간 일치 및 Discord 알림 성공 | — | 통과 | [실행 캡처](필수산출물/assets/execution-periodic-time-qa-discord.jpg) |
-| T-38 | 로컬 n8n #110 | 12/12 구간 일치. AI 결과는 `watchlist`, 관찰 후보 5종, 정식 추천 0종. Gmail 상세와 Discord 요약 확인 | — | 통과 | [실행 캡처](필수산출물/assets/execution-periodic-t38-gmail.jpg) |
+| T-30 | 배치 B-20261204-09 | 새 카드에 입력한 전략과 이전 배치 대체 안내 표시 | — | 화면 기준 통과 | [실행 캡처](assets/submission-evidence/execution-replan-after.png) |
+| T-32 | 승인 요청 AR-20261204-09-1, ERP P00024 | Discord와 Odoo의 번호 일치. Odoo 상태는 견적 요청, 공급가액은 Discord 발주계획 합계와 같은 2,660,125원 | — | 화면 기준 통과 | [실행 캡처](assets/submission-evidence/execution-approval-erp-detail.png) |
+| T-33 | 로컬 n8n #70 | 모의 폐기 확정 2회 후 결과 정리. 합계 5개, 상태 `done` | 0.144초 | 모의 반복 통과 | [실행 캡처](assets/submission-evidence/execution-waste-mock-result.jpg) |
+| T-34 | 로컬 n8n #78·#80 | 첫 요청 `created_now`, 두 번째 `reused`. 동일 P00018을 반환했고 ERP 조회 건수는 0 → 1 → 1 | — | 순차 재호출 통과 | [실행 캡처](assets/submission-evidence/execution-approval-local-replay.jpg) |
+| T-36 | 로컬 #93·#96·#97·#98 | Gmail 수신 및 관찰 후보 5종, Discord HTTP 401 | — | 일부 확인 | [실행 캡처](assets/submission-evidence/execution-periodic-discord-401.jpg) |
+| T-37 | 로컬 n8n #106·#107, 알림 #108·#109 | 주간 21,067,951원, 월간 83,425,849원. 두 보고서 각각 12/12 구간 일치 및 Discord 알림 성공 | — | 통과 | [실행 캡처](assets/submission-evidence/execution-periodic-time-qa-discord.jpg) |
+| T-38 | 로컬 n8n #110 | 12/12 구간 일치. AI 결과는 `watchlist`, 관찰 후보 5종, 정식 추천 0종. Gmail 상세와 Discord 요약 확인 | — | 통과 | [실행 캡처](assets/submission-evidence/execution-periodic-t38-gmail.jpg) |
 
-**화면과 로그** · [Discord 승인 카드](필수산출물/assets/execution-approval-discord.png) · [Odoo 견적 요청 P00024](필수산출물/assets/execution-approval-erp-detail.png) · [모의 폐기 실행 #70](필수산출물/assets/execution-waste-mock-result.jpg) · [첫 승인 #78](필수산출물/assets/execution-approval-local-first.jpg) · [중복 요청 #80](필수산출물/assets/execution-approval-local-replay.jpg) · [주간 AI 분석](필수산출물/assets/execution-periodic-t38-gmail.jpg) · [Discord 알림](필수산출물/assets/execution-periodic-t38-discord.jpg)
+**화면과 로그** · [Discord 승인 카드](assets/submission-evidence/execution-approval-discord.png) · [Odoo 견적 요청 P00024](assets/submission-evidence/execution-approval-erp-detail.png) · [모의 폐기 실행 #70](assets/submission-evidence/execution-waste-mock-result.jpg) · [첫 승인 #78](assets/submission-evidence/execution-approval-local-first.jpg) · [중복 요청 #80](assets/submission-evidence/execution-approval-local-replay.jpg) · [주간 AI 분석](assets/submission-evidence/execution-periodic-t38-gmail.jpg) · [Discord 알림](assets/submission-evidence/execution-periodic-t38-discord.jpg)
 
 ## 2. 결과 요약
 
@@ -90,7 +90,7 @@
 | T-34 · 로컬 ERP 인증 | 사전 실행 #76에서 Odoo가 키를 거부해 기존 초안 조회 실패. | 테스트 DB의 유효한 API 키로 로컬 자격 증명을 다시 연결했다. | #78에서 생성, #80에서 재사용. 재조회 기준 초안 1건 유지. |
 | T-36 → T-37 · 보고서 알림 | 메일은 도착했으나 Discord 메시지 본문 표현식 오류와 HTTP 401을 확인했다. | 본문 전달 방식을 수정하고 인증 헤더 형식을 바로잡았다. | 주간 #108·월간 #109에서 기존 메일을 재발송하지 않고 Discord 알림 성공. |
 
-[실패 원인과 재시험 상세](필수산출물/워크플로우_실행_결과서.md#5-실패와-재시험) · [Discord 401 실행 화면](필수산출물/assets/execution-periodic-discord-401.jpg) · [Discord 재시험 성공 화면](필수산출물/assets/execution-periodic-time-qa-discord.jpg)
+[실패 원인과 재시험 상세](필수산출물/워크플로우_실행_결과서.md#5-실패와-재시험) · [Discord 401 실행 화면](assets/submission-evidence/execution-periodic-discord-401.jpg) · [Discord 재시험 성공 화면](assets/submission-evidence/execution-periodic-time-qa-discord.jpg)
 
 ### 3.1 조치 뒤 다시 확인한 결과
 
@@ -105,7 +105,7 @@
 
 | Notion 체크리스트 | 확인 근거 |
 | --- | --- |
-| 주요 시나리오별 실행 테스트 로그 | [팀 실행 인덱스 421행](필수산출물/assets/execution-team-index-sanitized.csv) · [대표 로그 16건](필수산출물/assets/execution-team-representative-sanitized.json) · [전체 실행 결과](필수산출물/워크플로우_실행_결과서.md) |
+| 주요 시나리오별 실행 테스트 로그 | [팀 실행 인덱스 421행](assets/submission-evidence/execution-team-index-sanitized.csv) · [대표 로그 16건](assets/submission-evidence/execution-team-representative-sanitized.json) · [전체 실행 결과](필수산출물/워크플로우_실행_결과서.md) |
 | 예외 상황의 실제 처리 결과 | 검색 결과 없음 T-07, 승인 재전송 T-34, Discord 인증 실패 T-36 |
 | 기대 결과와 실제 결과 구분 | 1.1 케이스 정의와 1.2 실행 결과에 분리 |
 | 실패 사례와 재시험 결과 | 3절과 상세 결과서에 실패 증상·확인된 원인·조치·재시험 기록 |
