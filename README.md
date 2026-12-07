@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/pyeonaijump-sign.gif" width="720" alt="편AI점 간판">
+<img src="docs/assets/pos-clock.gif" width="720" alt="편AI점 24시간 POS 전광판">
 
 # 편AI점
 
