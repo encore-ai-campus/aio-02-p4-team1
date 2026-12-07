@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/pos-clock.gif" width="720" alt="편AI점 24시간 POS 전광판">
+<img src="docs/assets/order-line-blue-recommend.gif" width="720" alt="오늘의 발주 — POS 판매부터 수량 추천, 점주 승인, ERP 초안까지">
 
 # 편AI점
 
